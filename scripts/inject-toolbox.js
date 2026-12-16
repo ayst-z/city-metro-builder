@@ -53,7 +53,7 @@
     { id: 'mt-node', label: 'MT node', group: 'required', file: 'scripts/funcs/query/mt-node.js', global: '__metroToolkit', versionPath: ['__metroToolkit', '__nodeVersion'], expect: '6.5.4', dependsOn: ['mt-core'] },
     { id: 'mt-amap', label: 'MT amap', group: 'required', file: 'scripts/funcs/query/mt-amap.js', global: '__metroToolkit', versionPath: ['__metroToolkit', '__amapVersion'], expect: '6.5.6', dependsOn: ['mt-core'] },
     { id: 'od', label: 'OD', group: 'required', file: 'scripts/funcs/draw/od.js', global: '__officialDraw', versionPath: ['__officialDraw', '__version'], expect: '2.60.5', dependsOn: ['mt-core', 'mt-node', 'mt-amap'] },
-    { id: 'k', label: 'K', group: 'required', file: 'scripts/funcs/manage/k.js', global: 'CityMetroKit', versionPath: ['CityMetroKit', '__version'], expect: '2.9', dependsOn: ['mt-core', 'od'] },
+    { id: 'k', label: 'K', group: 'required', file: 'scripts/funcs/manage/k.js', global: 'CityMetroKit', versionPath: ['CityMetroKit', '__version'], expect: '2.9.1', dependsOn: ['mt-core', 'od'] },
     { id: 'plan-map', label: 'PlanMap', group: 'optional', file: 'scripts/funcs/draw/plan-map.js', global: 'PlanMap', versionPath: ['PlanMap', 'version'], expect: '1.1.1', dependsOn: ['mt-core', 'od', 'k'] },
     { id: 'ops', label: 'Ops', group: 'optional', file: 'scripts/funcs/ops/ops.js', global: 'MetroOps', versionPath: ['MetroOps', '__version'], expect: '1.3.5', dependsOn: ['k'] },
     { id: 'official-edit', label: 'OfficialEdit', group: 'optional', file: 'scripts/funcs/manage/official-edit.js', global: 'OfficialEdit', versionPath: ['OfficialEdit', 'version'], expect: '1.1.9', dependsOn: ['mt-core', 'od'] },
@@ -219,8 +219,9 @@
       '  --root <dir>           技能根目录（默认本文件上一级）',
       '  --dry-run              只预检并打印版本表，不注入',
       '  --json                 输出 JSON 报告（stdout 仅 JSON）',
+      '  --pack <name>          按需提示词/模块包：core(默认·仅必需) | draw(+plan-map) | ops(+ops,official-edit,fare-lab,autopilot) | full(13)',
       '  --required-only        只注入 5 个必需模块',
-      '  --optional <spec>      all（默认）| none | 逗号分隔的 id 列表',
+      '  --optional <spec>      all | none | 逗号分隔的 id 列表（显式覆盖 --pack）',
       '  --skip <ids>           跳过指定 id（逗号分隔）',
       '  --allow-downgrade      允许覆盖比期望更新的页面版本（默认拒绝）',
       '  --force                忽略页面未就绪/需登录的检查',
@@ -236,7 +237,7 @@
   function parseArgs(argv) {
     const o = {
       cdp: DEFAULT_CDP, root: null, dryRun: false, json: false, requiredOnly: false,
-      optional: 'all', skip: [], allowDowngrade: false, force: false,
+      optional: null, pack: 'core', skip: [], allowDowngrade: false, force: false,
       timeout: DEFAULT_TIMEOUT, quiet: false, help: false,
     };
     for (let i = 0; i < argv.length; i++) {
@@ -253,6 +254,7 @@
       else if (a === '--json') o.json = true;
       else if (a === '--required-only') o.requiredOnly = true;
       else if (a === '--optional') o.optional = next();
+      else if (a === '--pack') { o.pack = next(); o.optional = null; }
       else if (a === '--skip') o.skip = next().split(',').map((s) => s.trim()).filter(Boolean);
       else if (a === '--allow-downgrade') o.allowDowngrade = true;
       else if (a === '--force') o.force = true;
@@ -266,7 +268,13 @@
   function selectModules(o) {
     const warnings = [];
     const skip = new Set(o.skip);
+    // 命名模块包：默认 core 只装 5 必需，按任务按需组合（省注入与上下文，不再一次性装 13 个）
+    const PACKS = { core: 'none', draw: 'plan-map', ops: 'ops,official-edit,fare-lab,autopilot', full: 'all' };
     let optional = o.optional;
+    if (optional == null) {
+      if (!Object.prototype.hasOwnProperty.call(PACKS, o.pack)) throw new Error('未知 --pack: ' + o.pack + '（可用: ' + Object.keys(PACKS).join('|') + '）');
+      optional = PACKS[o.pack];
+    }
     if (o.requiredOnly) optional = 'none';
     let optSet;
     if (optional === 'all') optSet = new Set(MANIFEST.filter((m) => m.group === 'optional').map((m) => m.id));
@@ -287,7 +295,7 @@
       const m = MANIFEST.find((x) => x.id === id);
       if (m && m.group === 'required') warnings.push('已按要求跳过必需模块 ' + id + '：依赖它的模块会标记 skipped-dependency');
     }
-    return { selected, warnings };
+    return { selected, warnings, pack: o.optional == null ? o.pack : ('custom:' + optional) };
   }
 
   async function requestJson(url, init, timeout) {

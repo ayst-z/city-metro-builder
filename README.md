@@ -1,12 +1,12 @@
 # city-metro-builder · 地铁绘制与全自动经营托管技能
 
-`beta1.3.2`（2026-12-16 候选构建，本地门禁通过；页面自检工具沿用 beta2 命名）
+`beta1.3.3`（2026-12-16 候选构建，本地门禁通过；页面自检工具沿用 beta2 命名）
 
 在 [Cities Designers](https://www.citiesdesigners.com)（城市设计师·地铁模拟）里，用**游戏官方接口**绘制地铁线路、按规划图复刻线网、并全自动托管经营。本仓库是一个 Agent Skill：加载即用的指南（`SKILL.md`）+ 可注入工具箱（`scripts/funcs/`）+ 离线图像管线（`scripts/plan-map.py`）+ 回归测试（`_dev/`）；所有线路数据可查询、可检查、可回滚。
 
 ## 下载
 
-`city-metro-builder-beta1.3.2-clean.zip` 随 beta1.3.2 Release 发布（以 release/release.json 为准）；zip 的 size/sha256 记录在仓库根 `README.md`（包内不写自引用数字）。已发布的历史版本 `beta1.2` 仍保留在 [GitHub Releases](https://github.com/ayst-z/city-metro-builder/releases)。此前未发布的 beta2 本地 zip 只是本过程的历史中间件（非正式版，已被 beta1.3.1 取代），不随本包发布；解压 zip 即为技能目录，不含赞赏码。仓库本体含赞赏码（见文末），发行包不含。
+`city-metro-builder-beta1.3.3-clean.zip` 随 beta1.3.3 Release 发布（以 release/release.json 为准）；
 
 ## 界面预览
 
@@ -127,6 +127,13 @@ docs/                       本文档集 / 截图 / 第三方声明
 ```
 
 ## 更新日志
+
+### beta1.3.3（2026-12-16，候选构建）
+
+- **按需注入包**：`inject-toolbox.js --pack core|draw|ops|full`，默认 `core` 仅 5 必需；draw +plan-map，ops +ops/official-edit/fare-lab/autopilot，full 13 个；`--optional` 可覆盖，未知 pack 退出 64。
+- **站台 WGS 同步**：`K.calibrateCoordinates` 校准后由规范 `latlng`(GCJ) 重算 `latlngWgs`（修 OSM 引擎站点显示偏移 20~40m）；新增 `K.normalizeLineGeometry(lineId)` 一次完成 WGS 同步、锚点 <0.5m 去重、空段补中点与重绘。
+- **OSM 几何清理与审计**：`queryOsmGameLinePath` 清理 A→B→A 尖刺/重复点、名称匹配防 `2号线` 误吸 `12号线`；`auditStationPlatforms` 用规范 latlng 实时换算 WGS 并以完整闭环为环线审计前提。
+- **实证**：北京存档 3 线 39.81km（2号线环 18 站、3号线 10 站、11号线 4 站）、17 列车，三线 checkLine3x 通过；run-all 7/7。
 
 ### beta1.3.2（2026-12-16，候选构建）
 

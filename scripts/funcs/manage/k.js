@@ -24,10 +24,10 @@
  */
 
 (function () {
-  if (window.CityMetroKit && window.CityMetroKit.__version === '2.9') return; // 版本守卫：已有同版本则跳过，旧版/无版本可覆盖注入
+  if (window.CityMetroKit && window.CityMetroKit.__version === '2.9.1') return; // 版本守卫：已有同版本则跳过，旧版/无版本可覆盖注入
 
   window.CityMetroKit = {
-    __version: '2.9',
+    __version: '2.9.1',
     _transferTolM: 150,   // 严格检查换乘站：同名站坐标差≤150m 才算真换乘（2026-08-16）
     // ========================================================================
     // 0. 全局选项管理（用户可选的配置项，2026-08 新增）
@@ -651,12 +651,55 @@
         const s = l.stations.find(st => st.name === c.name);
         if (s) {
           s.latlng = { lat: c.lat, lng: c.lng };
-          if (s.latlngWgs) s.latlngWgs = { lat: c.lat, lng: c.lng };
+          // 同步派生 WGS 缓存（OSM 引擎渲染用）：旧实现只改存在字段且直接抄 GCJ，造成站点显示/命中偏移 20~40m
+          var _MT = window.__metroToolkit;
+          if (_MT && typeof _MT.gcj02ToWgs84 === 'function') { var _w = _MT.gcj02ToWgs84(c.lng, c.lat); s.latlngWgs = { lat: _w[1], lng: _w[0] }; }
           updated.push(c.name);
         } else missing.push(c.name);
       });
       this.rebuildGeometry(l);
       return { updated, missing };
+    },
+
+    /** 规范线路几何不变量（2026-12-16）：①按规范 latlng(GCJ) 同步 latlngWgs（OSM 渲染/审计同帧，防站台显示偏移 20~40m）；
+     *  ②清理节点锚点重复点（<0.5m）并为空段补站间中点（防退化/缺节点）；③重绘。**每次校准/重建/排班/重载后调用**。
+     *  @param {string} lineId 线路 id/名
+     *  @returns {{line:string,wgsFixed:number,anchorsChanged:number,emptyFilled:number}|{error:string}} */
+    normalizeLineGeometry(lineId) {
+      const l = this.getLine(lineId);
+      if (!l) return { error: 'line not found: ' + lineId };
+      const MT = window.__metroToolkit;
+      let wgsFixed = 0, anchorsChanged = 0, emptyFilled = 0;
+      (l.stations || []).forEach(s => {
+        if (!s || !s.latlng || !MT || typeof MT.gcj02ToWgs84 !== 'function') return;
+        const w = MT.gcj02ToWgs84(s.latlng.lng, s.latlng.lat);
+        const cur = s.latlngWgs;
+        if (!cur || MT.haversine([w[0], w[1]], [cur.lng, cur.lat]) > 0.3) { s.latlngWgs = { lng: w[0], lat: w[1] }; wgsFixed++; }
+      });
+      const N = (l.stations || []).length, nSeg = l.isRing ? N : N - 1;
+      if (!Array.isArray(l.segmentAnchors)) l.segmentAnchors = [];
+      for (let i = 0; i < nSeg; i++) {
+        const src = l.segmentAnchors[i] || [];
+        const uniq = [];
+        src.forEach(pt => {
+          if (MT && typeof MT.haversine === 'function') {
+            if (uniq.every(q => MT.haversine([q.lng, q.lat], [pt.lng, pt.lat]) > 0.5)) uniq.push(pt);
+          } else uniq.push(pt);
+        });
+        if (uniq.length !== src.length) anchorsChanged++;
+        if (!uniq.length && MT && l.stations && N >= 2) {
+          const A = l.stations[i], B = l.stations[(i + 1) % N];
+          if (A && B && A.latlng && B.latlng) {
+            const g = MT.wgs84ToGcj02((A.latlng.lng + B.latlng.lng) / 2, (A.latlng.lat + B.latlng.lat) / 2);
+            uniq.push({ lng: g[0], lat: g[1] });
+            emptyFilled++;
+          }
+        }
+        l.segmentAnchors[i] = uniq;
+      }
+      try { if (typeof window.redrawLine === 'function') window.redrawLine(l); } catch (e) {}
+      try { if (typeof window.refreshStationDots === 'function') window.refreshStationDots(l); } catch (e) {}
+      return { line: l.name, wgsFixed, anchorsChanged, emptyFilled };
     },
 
     /** 用该线路自己的高德数据（MT.queryLine 该线站点坐标）校准该线所有站（含换乘站）。

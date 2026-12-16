@@ -876,10 +876,25 @@
           used[cand2.i] = true; path = addPts.concat(path); changed = true; break;
         }
       }
+      // OSM 映射缺陷清理：去掉 A→B→A 折返尖刺与 <5m 重复点（如北京 3 号线东四十条端点的往返毛刺），否则拟合节点折返/绕路比超标
+      var cleaned = 0;
+      for (var pass = 0; pass < 4; pass++) {
+        var outP = [path[0]];
+        var did = false;
+        for (var q = 1; q < path.length - 1; q++) {
+          var A0 = outP[outP.length - 1], B0 = path[q], C0 = path[q + 1];
+          if (dm(A0, B0) < 5) { did = true; cleaned++; continue; }
+          if (dm(A0, B0) > 30 && dm(C0, A0) < 60) { q++; did = true; cleaned += 2; continue; }
+          outP.push(B0);
+        }
+        if (dm(outP[outP.length - 1], path[path.length - 1]) > 0.01) outP.push(path[path.length - 1]);
+        path = outP;
+        if (!did) break;
+      }
       var usedCount = used.filter(Boolean).length;
       var closed = false;
       if (path.length > 3 && dm(path[0], path[path.length - 1]) <= tol) { closed = true; path.pop(); }
-      return Promise.resolve({ ok: true, path: path, closed: closed, chunks: chunks.length, used: usedCount, partial: (!closed && usedCount < chunks.length), sources: sources, toleranceM: tol });
+      return Promise.resolve({ ok: true, path: path, closed: closed, chunks: chunks.length, used: usedCount, partial: (!closed && usedCount < chunks.length), cleaned: cleaned, sources: sources, toleranceM: tol });
     } catch (e) { return Promise.resolve({ ok: false, reason: 'osm-game-path-error: ' + String(e && e.message || e) }); }
   }
 
@@ -1931,9 +1946,9 @@
       if (own && own.ok && own.path && own.path.length >= 2 && (!line.isRing || own.closed)) { pathWgs = own.path.slice(); if (own.closed) pathWgs.push(pathWgs[0]); }
       var recs = (line.stations || []).map(function (s, idx) {
         var ll = s.latlng || {}, lng = Number(ll.lng), lat = Number(ll.lat);
+        // 规范坐标存储在 latlng(GCJ-02)；latlngWgs 可能在校准/拖拽后滞后，审计一律实时换算，避免拿旧 WGS 误判错台
         var wg = null;
-        if (s.latlngWgs && isFinite(s.latlngWgs.lng) && isFinite(s.latlngWgs.lat)) wg = { lng: Number(s.latlngWgs.lng), lat: Number(s.latlngWgs.lat) };
-        else if (isFinite(lng) && isFinite(lat)) { var cw = MT.gcj02ToWgs84(lng, lat); wg = { lng: cw[0], lat: cw[1] }; }
+        if (isFinite(lng) && isFinite(lat)) { var cw = MT.gcj02ToWgs84(lng, lat); wg = { lng: cw[0], lat: cw[1] }; }
         var r = { name: s.name, idx: idx, isTransfer: !!s.isTransfer, transferGroupId: s.transferGroupId || null, latlng: { lng: lng, lat: lat }, ownPathCoordGcj: null, devOwnPathM: null, devOwnSrhdataM: null, wrongPlatform: false, offOwnPath: false, nearestOtherLine: null, verdict: 'unknown', pathAvailable: !!pathWgs };
         if (wg) r._wgs = [wg.lng, wg.lat];
         var sr = null; for (var i2 = 0; i2 < ownSrh.length; i2++) if (ownSrh[i2].name === s.name) { sr = ownSrh[i2]; break; }

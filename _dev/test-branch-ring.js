@@ -97,7 +97,8 @@ test('MT.auditStationPlatforms flags a transfer station sitting on the partner l
   const ring = { geometry: { type: 'LineString', coordinates: [A, [116.40, 39.90], B, [116.45, 39.925], C, [116.40, 39.95], D, [116.35, 39.925], A] }, properties: { ref: '2' } };
   const partner = { geometry: { type: 'LineString', coordinates: [[116.452, 39.90], [116.452, 39.93], [116.452, 39.95], [116.452, 39.96]] }, properties: { ref: '13' } };
   c.G.mlMap = { getStyle: () => ({ sources: { 'metro-osm-official-transit-pmtiles-china': {} } }), querySourceFeatures: () => [ring, partner] };
-  const mk = (n, wgs, extra) => Object.assign({ name: n, latlng: { lng: wgs[0], lat: wgs[1] }, latlngWgs: { lng: wgs[0], lat: wgs[1] } }, extra || {});
+  const gcj = (w) => { const g = c.__metroToolkit.wgs84ToGcj02(w[0], w[1]); return { lng: g[0], lat: g[1] }; };
+  const mk = (n, wgs, extra) => Object.assign({ name: n, latlng: gcj(wgs) }, extra || {});
   c.G.lines = [
     { id: 'L2', name: '北京地铁2号线', isRing: true, stations: [mk('积水潭', A), mk('鼓楼大街', B), mk('东直门', [116.452, 39.95], { isTransfer: true, transferGroupId: 'G1' }), mk('西直门', D)] },
     { id: 'L13', name: '北京地铁13号线', isRing: false, stations: [mk('东直门', [116.452, 39.95], { isTransfer: true, transferGroupId: 'G1' })] },
