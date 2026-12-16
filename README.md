@@ -1,12 +1,12 @@
 # city-metro-builder · 地铁绘制与全自动经营托管技能
 
-`beta1.3.3`（2026-12-16 候选构建，本地门禁通过；页面自检工具沿用 beta2 命名）
+`beta1.3.4`（2026-12-16 候选构建，本地门禁通过；页面自检工具沿用 beta2 命名）
 
 在 [Cities Designers](https://www.citiesdesigners.com)（城市设计师·地铁模拟）里，用**游戏官方接口**绘制地铁线路、按规划图复刻线网、并全自动托管经营。本仓库是一个 Agent Skill：加载即用的指南（`SKILL.md`）+ 可注入工具箱（`scripts/funcs/`）+ 离线图像管线（`scripts/plan-map.py`）+ 回归测试（`_dev/`）；所有线路数据可查询、可检查、可回滚。
 
 ## 下载
 
-`city-metro-builder-beta1.3.3-clean.zip` 随 beta1.3.3 Release 发布（以 release/release.json 为准）；
+`city-metro-builder-beta1.3.4-clean.zip` 随 beta1.3.4 Release 发布（以 release/release.json 为准）；
 
 ## 界面预览
 
@@ -127,6 +127,12 @@ docs/                       本文档集 / 截图 / 第三方声明
 ```
 
 ## 更新日志
+
+### beta1.3.4（2026-12-16，候选构建）
+
+- **经营流程固化**：K 2.9.2 新增 `K.ensureLineService(lineId,{peak,off,low})`，一次完成官方 `MetroOps.applySchedule` 排班写入、`respawnLineTrains` 补车、`K.normalizeLineGeometry`（WGS 同步/锚点去重/空段补中点/重绘）并返回列车数与结果。
+- **实测经营数据**：北京存档 2 号线窗口票款 29,891 + 补贴 20,541 − 服务成本 18,479 ≈ +$32k；载客 168,722 / 282,360 席（满载率 1.1），官方建议高峰 20 班而当前 10 班；车辆配额 66/72 仍为扩能瓶颈。
+- 回归：`run-all` 7/7；本版仅为助手固化，不改变既有接口默认行为。
 
 ### beta1.3.3（2026-12-16，候选构建）
 

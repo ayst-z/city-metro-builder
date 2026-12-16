@@ -24,10 +24,10 @@
  */
 
 (function () {
-  if (window.CityMetroKit && window.CityMetroKit.__version === '2.9.1') return; // 版本守卫：已有同版本则跳过，旧版/无版本可覆盖注入
+  if (window.CityMetroKit && window.CityMetroKit.__version === '2.9.2') return; // 版本守卫：已有同版本则跳过，旧版/无版本可覆盖注入
 
   window.CityMetroKit = {
-    __version: '2.9.1',
+    __version: '2.9.2',
     _transferTolM: 150,   // 严格检查换乘站：同名站坐标差≤150m 才算真换乘（2026-08-16）
     // ========================================================================
     // 0. 全局选项管理（用户可选的配置项，2026-08 新增）
@@ -700,6 +700,23 @@
       try { if (typeof window.redrawLine === 'function') window.redrawLine(l); } catch (e) {}
       try { if (typeof window.refreshStationDots === 'function') window.refreshStationDots(l); } catch (e) {}
       return { line: l.name, wgsFixed, anchorsChanged, emptyFilled };
+    },
+
+    /** 固化高频经营流程（2026-12-16）：一次完成官方排班写入 + 按需补车 + 几何不变量（WGS 同步/锚点去重/重绘）。
+     *  @param {string} lineId 线路 id/名 @param {{peak?:number,off?:number,low?:number}} [opts] 三时段发车频率（缺省沿用当前）
+     *  @returns {{ok:boolean,line:string,schedule:any,respawn:any,normalized:any}|{error:string}} */
+    ensureLineService(lineId, opts) {
+      opts = opts || {};
+      const l = this.getLine(lineId);
+      if (!l) return { error: 'line not found: ' + lineId };
+      const cur = (l.routeLegs && l.routeLegs[0]) || {};
+      const spec = { peak: opts.peak != null ? opts.peak : (cur.freqPeak != null ? cur.freqPeak : 1), off: opts.off != null ? opts.off : (cur.freqOff != null ? cur.freqOff : 1), low: opts.low != null ? opts.low : (cur.freqLow != null ? cur.freqLow : 1) };
+      let schedule = null, respawn = null;
+      try { const O = window.MetroOps; if (O && typeof O.applySchedule === 'function') schedule = O.applySchedule(l.id, spec); } catch (e) { schedule = { ok: false, error: String(e).slice(0, 120) }; }
+      try { if (typeof window.respawnLineTrains === 'function') respawn = window.respawnLineTrains(l); } catch (e) { respawn = { ok: false, error: String(e).slice(0, 120) }; }
+      let normalized = null; try { normalized = this.normalizeLineGeometry(l.id); } catch (e) {}
+      let trains = null; try { const gv = (typeof G !== 'undefined' ? G : (window.G || null)); if (gv && gv.trains) trains = gv.trains.filter(t => t.lineId === l.id).length; } catch (e) {}
+      return { ok: !!(schedule && schedule.ok !== false), line: l.name, schedule: schedule && schedule.ok !== undefined ? { ok: schedule.ok, after: schedule.after } : schedule, respawn: respawn !== null, trains, normalized };
     },
 
     /** 用该线路自己的高德数据（MT.queryLine 该线站点坐标）校准该线所有站（含换乘站）。
