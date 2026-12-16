@@ -216,15 +216,15 @@ test('srhdata fallback preserves explicit order and exact line identity', async 
   }
 });
 
-test('amap 6.5.6 guard replaces 6.5.2 and stays idempotent', () => {
+test('amap 6.5.7 guard replaces 6.5.2 and stays idempotent', () => {
   const h = harness();
-  assert.equal(h.MT.__amapVersion, '6.5.6');
+  assert.equal(h.MT.__amapVersion, '6.5.7');
   const current = h.MT.queryLineStopsByPOI;
   vm.runInContext(sources[1].code, h.ctx);
   assert.equal(h.MT.queryLineStopsByPOI, current);
   h.MT.__amapVersion = '6.5.2';
   vm.runInContext(sources[1].code, h.ctx);
-  assert.equal(h.MT.__amapVersion, '6.5.6');
+  assert.equal(h.MT.__amapVersion, '6.5.7');
   assert.notEqual(h.MT.queryLineStopsByPOI, current);
 });
 

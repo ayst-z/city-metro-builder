@@ -13,13 +13,23 @@ description: '在 Cities Designers（citiesdesigners.com 城市设计师·地铁
 
 **硬坑清单**：①`latlng`=GCJ、`latlngWgs`=WGS 必须成对更新；`applySchedule/respawn` 会回退目标线 `latlngWgs`，之后必 `normalizeLineGeometry`；②OSM 查询可能瞬时为空/部分，`resolveLineCoord` 已自动清缓存重试，仍失败看 A 级审计/瓦片可见性；③同名线匹配防 `2号线` 误吸 `12号线`；④运营配额在经营档是**双扣**（摆站/节点 + confirm commit），预算按 2× 备；⑤页面 `hidden` 时 rAF 暂停、sim 不走；⑥节点至少 1 个中点，重复锚点必须清除；⑦高风险批量删线/覆盖先 snapshot。
 
+**换乘站台必逐线独立复核**：换乘组内每条线必须用**本线** path 校准，严禁两线共用坐标（先 `K.separateTransferStations([lineIdA,lineIdB])`，再分别 `K.calibrateStationToLine(city,lineId,[站名])`，最后 `K.normalizeLineGeometry` 并保持同一 transferGroupId）。`MT.auditStationPlatforms` 的 `wrongPlatform` 条件：本线偏离 >30m 且伙伴线偏离+20m<本线偏离 → 站台落在伙伴线；`flagged` 含此错台。实机案例：2 号线东四十条曾与 3 号线共用 116.43592,39.93365（本线 own dev 138m、伙伴仅 8m），校准后 2 号线 =116.434296,39.933617、3 号线 =116.435918,39.933654（相距138m，独立对象、同组）；积水潭 2 号线 own dev1m、19 号线 own dev0.8m 各自贴线。审计前须等瓦片加载完，`op.ok=false` 或 `pathAvailable=false` 时不得当作“无问题”。
+
+**pmtiles 缺线时取真实线位（S1 教训）**：游戏 OSM 图层 `urban_rail_lines` 可能没有某条线（如北京磁浮 S1 → `no-osm-route-feature`），绝不能拿站间直线当成品。必须从真实数据源取线位：Nominatim 搜线名拿到全部 `railway=monorail/subway` 的 OSM way id → `api.openstreetmap.org/api/0.6/way/{id}/full.json` 取节点 → 按站序串接（去重/反向副本）→ WGS→GCJ → 逐段用 `MT.fitSegmentNodes`+`curvatureThin` 拟合 → `OD.drawNodes(skipFinish)`，并 `checkLine3x`。实机 S1：OSM 117 点链拟合 7 段全部 osm、`anchors=[3,25,4,7,2,8,9]` 共58节点、check pass（链存 `browser/planning-s1-osm-chain.json`）。
+
+**取线位工具**：`node scripts/osm-fetch-path.mjs --name 2 --bbox 116.414,39.939,116.437,39.951`（或 `--nominatim 北京地铁S1线 --railways monorail`）从 OSM 主 API 取真实 way 点集（WGS，`--out` 落盘）；窗口控制台中文参数可能乱码时用 ASCII 名称片段（如 `2`、`S1`）。
+
+**站台贴线与地图切换**：OSM 瓦片可能只加载半条线（`used==chunks` 也会缺北段）；先 `G.mlMap.jumpTo` 到线路范围等瓦片加载，再 `K.calibrateStationToLine(city,lineId,names,{maxDevM:650})`（改点到线段投影；官方站点离线 100~500m 如 19 号线平安里 410m、新宫 348m 属正常，用默认 300 会被跳过留错位）。`MT.auditStationPlatforms` 已引擎自适应（OSM 读 pmtiles，高德/其他引擎走 `OD.queryLinePaths`）并按点到线段审计、非环线路径未覆盖整线（最远>1500m）标 `pathTruncated/path_incomplete`；切高德后复跑 `auditStationPlatforms`+`OD.checkLine3x` 复核即可。
+
+**后台运行/经营诊断**：页面 hidden 冻结 rAF 时，可经 kimi bridge `cdp` 调 `Page.bringToFront` 开 focus-emulation（不抢用户焦点，页面转 visible、时钟恢复）；结束发 `Emulation.setFocusEmulationEnabled {enabled:false}`。经营看 `MetroEconomy.getFinanceSnapshot().ledger` 的 `metro_hourly_net` 与日结能耗/人员，不要盲套 `OPS.recommendNetwork` 高频方案（运力过剩会放大亏损）；先低班次止损再按需求加车。
+
 **排查顺序**：`OD.checkLine3x` → `MT.auditStationPlatforms({city,lineId})`（own/partner dev）→ `K.normalizeLineGeometry` → 清缓存查 OSM path → `K.snapshot/rollback`。
 
 ---
 
 > ⚡ **答复最高准则（2026-09-06，凌驾其它一切约定）**：**不要输出任何礼貌性用语**——不寒暄/不道歉/不写"好的·收到·没问题·请问·请·辛苦·祝·期待"等客套；**直接给出最有用的信息**：先结论（结果/判定/差异/数据）→ 最小必要解释 → 下一步动作。能用要点/表格一句话说完，不写三句。
 
-> **版本（2026-12-16 v4.4.5 / 开源 beta1.3.5 · 候选构建）**：MT **6.5.3/6.5.4/6.5.6**（core/node/amap）· OD **2.60.5** · K **2.9.3** · Ops **1.3.5** · OE **1.1.9** · FareLab **1.0.1** · Modes **0.1.0** · PlanMap **1.1.1**（可选）· MetroAutopilot **0.3.2**（可选，全自动经营托管）。代码基线 = `scripts/funcs/`；函数表按源码实际导出键校准（MT 84 / OD 38 / K 62，见 §10）。v3 高效版已并入本技能（`references/operations.md` §23）；**默认高德 + AMap/OSM 双引擎特调**（`references/map-engines.md`）；全游戏功能矩阵见 `references/game-features.md`；多模式预留见 `scripts/funcs/modes/README.md`；浏览器扩展为废案，不再维护或注入。
+> **版本（2026-12-16 技能 v1.0.0 / 发行 v1.0.0 · 正式发布）**：MT **6.5.3/6.5.4/6.5.7**（core/node/amap）· OD **2.60.5** · K **2.9.4** · Ops **1.3.5** · OE **1.1.9** · FareLab **1.0.1** · Modes **0.1.0** · PlanMap **1.1.1**（可选）· MetroAutopilot **0.3.2**（可选，全自动经营托管）。代码基线 = `scripts/funcs/`；函数表按源码实际导出键校准（MT 84 / OD 38 / K 62，见 §10）。v3 高效版已并入本技能（`references/operations.md` §23）；**默认高德 + AMap/OSM 双引擎特调**（`references/map-engines.md`）；全游戏功能矩阵见 `references/game-features.md`；多模式预留见 `scripts/funcs/modes/README.md`；浏览器扩展为废案，不再维护或注入。
 > **2026-09-27 更新适配**：9-24/9-27 新增经营模式/高铁/航空/Voyager，指引与经济全局 API 速查见 `references/operations.md` §22（不影响 §1-§8 绘线主流程）。
 > **本版架构**：`§0 最高全局要求（先读）` → `§1-§8 功能板块`（每板块=功能定位/调用逻辑/使用规则/注意事项）→ `§9 不便分类的条件特例` → `§10 函数速查表`。
 > **旧文档备份**：`SKILL.pre_rearch.md` / `SKILL.bak_*.md`（历史实测细节全文保留，供回溯）。
@@ -91,7 +101,7 @@ description: '在 Cities Designers（citiesdesigners.com 城市设计师·地铁
 
 | 组件 | 注入对象 | 版本 | 文件 |
 |---|---|---|---|
-| 查询核心 | `window.__metroToolkit`(MT，拆分共享) | 6.5.3/6.5.4/6.5.6（core/node/amap 各自守卫） | `scripts/funcs/query/{mt-core,mt-node,mt-amap}.js` |
+| 查询核心 | `window.__metroToolkit`(MT，拆分共享) | 6.5.3/6.5.4/6.5.7（core/node/amap 各自守卫） | `scripts/funcs/query/{mt-core,mt-node,mt-amap}.js` |
 | 官方绘制封装 | `window.__officialDraw`(OD) | 2.60.5 | `scripts/funcs/draw/od.js` |
 | 批量管理库 | `window.CityMetroKit`(K) | 2.9 | `scripts/funcs/manage/k.js` |
 | 规划图普通线 | `window.PlanMap` | 1.1.1（`version`） | `scripts/funcs/draw/plan-map.js`（可选，MT/OD/K 之后；离线配套 `scripts/plan-map.py`） |

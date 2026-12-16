@@ -51,9 +51,9 @@
   const MANIFEST = [
     { id: 'mt-core', label: 'MT core', group: 'required', file: 'scripts/funcs/query/mt-core.js', global: '__metroToolkit', versionPath: ['__metroToolkit', '__coreVersion'], expect: '6.5.3', dependsOn: [] },
     { id: 'mt-node', label: 'MT node', group: 'required', file: 'scripts/funcs/query/mt-node.js', global: '__metroToolkit', versionPath: ['__metroToolkit', '__nodeVersion'], expect: '6.5.4', dependsOn: ['mt-core'] },
-    { id: 'mt-amap', label: 'MT amap', group: 'required', file: 'scripts/funcs/query/mt-amap.js', global: '__metroToolkit', versionPath: ['__metroToolkit', '__amapVersion'], expect: '6.5.6', dependsOn: ['mt-core'] },
+    { id: 'mt-amap', label: 'MT amap', group: 'required', file: 'scripts/funcs/query/mt-amap.js', global: '__metroToolkit', versionPath: ['__metroToolkit', '__amapVersion'], expect: '6.5.7', dependsOn: ['mt-core'] },
     { id: 'od', label: 'OD', group: 'required', file: 'scripts/funcs/draw/od.js', global: '__officialDraw', versionPath: ['__officialDraw', '__version'], expect: '2.60.5', dependsOn: ['mt-core', 'mt-node', 'mt-amap'] },
-    { id: 'k', label: 'K', group: 'required', file: 'scripts/funcs/manage/k.js', global: 'CityMetroKit', versionPath: ['CityMetroKit', '__version'], expect: '2.9.3', dependsOn: ['mt-core', 'od'] },
+    { id: 'k', label: 'K', group: 'required', file: 'scripts/funcs/manage/k.js', global: 'CityMetroKit', versionPath: ['CityMetroKit', '__version'], expect: '2.9.4', dependsOn: ['mt-core', 'od'] },
     { id: 'plan-map', label: 'PlanMap', group: 'optional', file: 'scripts/funcs/draw/plan-map.js', global: 'PlanMap', versionPath: ['PlanMap', 'version'], expect: '1.1.1', dependsOn: ['mt-core', 'od', 'k'] },
     { id: 'ops', label: 'Ops', group: 'optional', file: 'scripts/funcs/ops/ops.js', global: 'MetroOps', versionPath: ['MetroOps', '__version'], expect: '1.3.5', dependsOn: ['k'] },
     { id: 'official-edit', label: 'OfficialEdit', group: 'optional', file: 'scripts/funcs/manage/official-edit.js', global: 'OfficialEdit', versionPath: ['OfficialEdit', 'version'], expect: '1.1.9', dependsOn: ['mt-core', 'od'] },

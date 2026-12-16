@@ -1,12 +1,12 @@
 # city-metro-builder · 地铁绘制与全自动经营托管技能
 
-`beta1.3.5`（2026-12-16 候选构建，本地门禁通过；页面自检工具沿用 beta2 命名）
+`v1.0.0`（2026-12-16 正式发布；城市地铁技能 1.0；页面自检工具沿用 beta2 命名）
 
 在 [Cities Designers](https://www.citiesdesigners.com)（城市设计师·地铁模拟）里，用**游戏官方接口**绘制地铁线路、按规划图复刻线网、并全自动托管经营。本仓库是一个 Agent Skill：加载即用的指南（`SKILL.md`）+ 可注入工具箱（`scripts/funcs/`）+ 离线图像管线（`scripts/plan-map.py`）+ 回归测试（`_dev/`）；所有线路数据可查询、可检查、可回滚。
 
 ## 下载
 
-`city-metro-builder-beta1.3.5-clean.zip` 随 beta1.3.5 Release 发布（以 release/release.json 为准）；
+`city-metro-builder-v1.0.0-clean.zip` 已随 [v1.0.0 Release](https://github.com/ayst-z/city-metro-builder/releases/tag/v1.0.0) 发布（zip 大小/sha256 以 Release 为准）；
 
 ## 界面预览
 
@@ -128,6 +128,15 @@ docs/                       本文档集 / 截图 / 第三方声明
 
 ## 更新日志
 
+### v1.0.0（2026-12-16，正式版）
+
+- **真实线位成为硬规则**：新增 `scripts/osm-fetch-path.mjs`（OSM 主 API `map.json` 或 Nominatim + `way/{id}/full.json`，支持 `--railways subway,light_rail,monorail`），并在 SKILL 高效执行卡固化「pmtiles 缺线/抽稀时从真实 OSM 取 way→拼链→站点 GCJ→WGS 投影切段→`MT.fitSegmentNodes`+`curvatureThin`→`OD.drawNodes`」流程。实机北京 S1 磁浮 117 点 OSM 链拟合 7 段 58 节点、2 号线雍和宫→东直门 14 个真实曲线节点、18 号线 135 点链 10 段 105 节点，全部不再用直线回退充数。
+- **换乘站台逐线独立贴线**：`MT.auditStationPlatforms` 改为点到线段投影、引擎自适应路径（OSM 读 pmtiles，高德/其他引擎走 `OD.queryLinePaths`）、非环线截断路径（最远站>1500m）标 `pathTruncated/path_incomplete`、`wrongPlatform` 阈值收紧为「本线偏离>30m 且 伙伴+20m<本线」；实机修复 2 号线东四十条（由共用 3 号线站台改为本线 116.434296,39.933617，独立对象、相距 138m 保持同组）；`K.calibrateStationToLine` 可单独校准换乘站并保留 transferGroupId。
+- **站台校准增强**：`K.resolveLineCoord` 改点到线段投影并支持 `{maxDevM,force}`（实机 19 号线平安里偏差 410m、新宫 348m 等不再被 300m 守卫跳过），`calibrateStationToLine` 透传 opts；`OD.queryLinePaths` 空路径时清缓存自动重试。
+- **节点与 WGS 不变量**：`K.normalizeLineGeometry` 同步每站 `latlngWgs`（修 OSM 引擎站台显示偏移）、锚点 <0.5m 去重，并保证每段至少 2 个中间节点（实机修复 2 号线 6 段、3 号线 1 段缺节点）；`OD.drawNodes` 支持环线 N 段 + `skipFinish`。
+- **后台运行与经营诊断**：SKILL 高效卡固化 kimi bridge `cdp` `Page.bringToFront` → focus-emulation（不抢用户焦点让 hidden 页面时钟继续走），及 `getFinanceSnapshot().ledger` 的 `metro_hourly_net` 诊断；提醒勿盲套高频推荐（运力过剩会放大亏损）、先低班次止损再按需求加车。
+- **运营助手**：`K.ensureLineService`（官方排班 `applySchedule` + `respawnLineTrains` + `normalizeLineGeometry`）已在实机扩能与修复中验证；`--pack core|draw|ops|full` 按需组合注入（默认 core）。
+- **版本与门禁**：MT amap **6.5.7**（core 6.5.3 / node 6.5.4）、OD **2.60.5**、K **2.9.4**、OE 1.1.9；离线 `run-all` 7/7、`check-sync --pre-build` 0 drift、`privacy-audit` 0 命中；实机北京 6 线 90.37km 全部几何 check pass。
 ### beta1.3.5（2026-12-16，候选构建）
 
 - **OSM 空路径自动重试**：`K.resolveLineCoord` 在 `OD.queryLinePaths` 返回空时自动 `MT.clearQueryCache()` 并重试一次（修实机 11 号线首次校准误报 `no full-line path`）；K 2.9.3。

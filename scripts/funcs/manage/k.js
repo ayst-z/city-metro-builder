@@ -24,10 +24,10 @@
  */
 
 (function () {
-  if (window.CityMetroKit && window.CityMetroKit.__version === '2.9.3') return; // 版本守卫：已有同版本则跳过，旧版/无版本可覆盖注入
+  if (window.CityMetroKit && window.CityMetroKit.__version === '2.9.4') return; // 版本守卫：已有同版本则跳过，旧版/无版本可覆盖注入
 
   window.CityMetroKit = {
-    __version: '2.9.3',
+    __version: '2.9.4',
     _transferTolM: 150,   // 严格检查换乘站：同名站坐标差≤150m 才算真换乘（2026-08-16）
     // ========================================================================
     // 0. 全局选项管理（用户可选的配置项，2026-08 新增）
@@ -687,12 +687,26 @@
           } else uniq.push(pt);
         });
         if (uniq.length !== src.length) anchorsChanged++;
-        if (!uniq.length && MT && l.stations && N >= 2) {
+        // 每段至少 2 个中间节点（只补几何过稀/被曲率抽稀成 0~1 个的段）：沿 A→现有节点→B 折线按弧长均布，避免两站之间看不到节点
+        if (uniq.length < 2 && MT && l.stations && N >= 2) {
           const A = l.stations[i], B = l.stations[(i + 1) % N];
           if (A && B && A.latlng && B.latlng) {
-            const g = MT.wgs84ToGcj02((A.latlng.lng + B.latlng.lng) / 2, (A.latlng.lat + B.latlng.lat) / 2);
-            uniq.push({ lng: g[0], lat: g[1] });
-            emptyFilled++;
+            const chain = [A.latlng].concat(uniq, [B.latlng]);
+            const cum = [0];
+            for (let q = 1; q < chain.length; q++) cum.push(cum[q - 1] + MT.haversine([chain[q - 1].lng, chain[q - 1].lat], [chain[q].lng, chain[q].lat]));
+            const total = cum[cum.length - 1];
+            if (total > 40) {
+              const kNodes = Math.max(2, Math.min(6, Math.ceil(total / 400)));
+              const gen = [];
+              for (let j = 1; j <= kNodes; j++) {
+                const target = total * j / (kNodes + 1);
+                let q = 1; while (q < cum.length - 1 && cum[q] < target) q++;
+                const a = chain[q - 1], b = chain[q], span = (cum[q] - cum[q - 1]) || 1, u = (target - cum[q - 1]) / span;
+                gen.push({ lng: a.lng + (b.lng - a.lng) * u, lat: a.lat + (b.lat - a.lat) * u });
+              }
+              uniq.length = 0; gen.forEach(pt => uniq.push(pt));
+              emptyFilled++;
+            }
           }
         }
         l.segmentAnchors[i] = uniq;
@@ -756,7 +770,8 @@
      *  `projIdx` 找每站 path 最近点坐标（该线自身走向位置，devM 应=0）。
      *  @param {string} city 城市名 @param {string} lineId @param {string|string[]} nameOrList 站名或数组
      *  @returns {Promise<{lat,lng,pathIdx,devM}|{name,lat,lng,devM,...}|{error}>} 单站返回对象，数组返回 {站名:对象} */
-    async resolveLineCoord(city, lineId, nameOrList) {
+    async resolveLineCoord(city, lineId, nameOrList, opts) {
+      opts = opts || {};
       const l = this.getLine(lineId);
       if (!l) return { error: 'line not found: ' + lineId };
       const MT = window.__metroToolkit;
@@ -781,20 +796,34 @@
       const merged = [];
       paths.forEach(p => { if (p) p.forEach(pt => merged.push(pt)); });
       if (!merged.length) return { error: 'no full-line path' };
-      function projIdx(lat, lng) { let best = 0, bd = Infinity; for (let j = 0; j < merged.length; j++) { const dd = Math.hypot((lng - merged[j][0]) * 111320 * Math.cos(lat * Math.PI / 180), (lat - merged[j][1]) * 110540); if (dd < bd) { bd = dd; best = j; } } return best; }
+      // 点到线段最近投影（不只取顶点）：官方站台常离线 100~500m（如 19 号线平安里在赵登禹路、新宫拆迁移位），顶点投影会夸大偏差并误触守卫
+      function projSegment(lat, lng) {
+        let bestIdx = 0, bestD = Infinity, bestPt = null;
+        for (let j = 0; j < merged.length - 1; j++) {
+          const ax = merged[j][0], ay = merged[j][1], bx = merged[j + 1][0], by = merged[j + 1][1];
+          const kx = 111320 * Math.cos(lat * Math.PI / 180), ky = 110540;
+          const dx = (bx - ax) * kx, dy = (by - ay) * ky, lx = (lng - ax) * kx, ly = (lat - ay) * ky;
+          const L2 = dx * dx + dy * dy || 1e-9; let u = (lx * dx + ly * dy) / L2; u = Math.max(0, Math.min(1, u));
+          const qx = ax + (bx - ax) * u, qy = ay + (by - ay) * u;
+          const dd = Math.hypot((lng - qx) * kx, (lat - qy) * ky);
+          if (dd < bestD) { bestD = dd; bestIdx = u < 0.5 ? j : j + 1; bestPt = [qx, qy]; }
+        }
+        return { idx: bestIdx, d: bestD, pt: bestPt, lat: bestPt ? bestPt[1] : lat, lng: bestPt ? bestPt[0] : lng };
+      }
       // ⚠️ 2026-09-06 devM 守卫（防叠点复发）：path 未覆盖的站（如含自绘延伸线的官方西段，高德只返回
       //    已收录段 path）会被 projIdx 吸到 path 端点（devM 数百米~公里），若静默返回会致校准写回错误坐标
       //    （实测 4 号线鼓楼/草场门/云南路/龙江曾因 path 起点在鼓楼附近而被全部叠到 path[0]=118.7975）。
       //    devM > maxDevM(默认300m) 判定「该 path 未覆盖此站」→ 返回 error，绝不产出可写坐标。
-      const maxDevM = 300;
+      const maxDevM = opts.maxDevM != null ? Number(opts.maxDevM) : (opts.force ? 800 : 300);
       const names = Array.isArray(nameOrList) ? nameOrList : [nameOrList];
       const out = {};
       for (const nm of names) {
         const s = sts.find(x => x.name === nm);
         if (!s) { out[nm] = { error: 'station not in line' }; continue; }
-        const idx = projIdx(s.latlng.lat, s.latlng.lng);
-        const proj = { lat: +merged[idx][1], lng: +merged[idx][0] };
-        const devM = Math.round(this._distM(s.latlng, proj));
+        const pr = projSegment(s.latlng.lat, s.latlng.lng);
+        const idx = pr.idx;
+        const proj = { lat: +pr.lat.toFixed(7), lng: +pr.lng.toFixed(7) };
+        const devM = Math.round(pr.d);
         if (devM > maxDevM) {
           out[nm] = { name: nm, error: 'out_of_path', devM: devM, note: '该站距整线 path 最近点 ' + devM + 'm（path 未覆盖此站，可能因线路含自绘延伸/高德只回部分段）。勿用投影坐标校准，需改走 resolveCoordTwice/官方站表或确认 path 端点。' };
           continue;
@@ -807,9 +836,9 @@
     /** 用指定线路（全线 SUBWAY path 投影）坐标校准换乘站 + 自动重建节点 + 自动刷新 UI（2026-08-16 用户要求）。
      *  @param {string} city 城市名 @param {string} lineId @param {string|string[]} nameOrList 换乘站名或数组
      *  @returns {Promise<{updated,missing,lineCoords}>} */
-    async calibrateStationToLine(city, lineId, nameOrList) {
+    async calibrateStationToLine(city, lineId, nameOrList, opts) {
       const names = Array.isArray(nameOrList) ? nameOrList : [nameOrList];
-      const r = await this.resolveLineCoord(city, lineId, nameOrList);
+      const r = await this.resolveLineCoord(city, lineId, nameOrList, opts);
       if (r && r.error && !names.some(n => r[n])) return { error: r.error };
       const map = names.length === 1 ? { [names[0]]: r } : r;
       const coords = names.map(nm => map[nm] && map[nm].lat != null ? { name: nm, lat: map[nm].lat, lng: map[nm].lng } : null).filter(Boolean);

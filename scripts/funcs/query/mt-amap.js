@@ -22,7 +22,7 @@
 (function () {
   'use strict';
   var MT = window.__metroToolkit = window.__metroToolkit || {};
-  if (MT.__amapVersion === '6.5.6') return; // 版本守卫：本拆分文件已注入
+  if (MT.__amapVersion === '6.5.7') return; // 版本守卫：本拆分文件已注入
   // ===== 取 mt-core 共享依赖（拆分后独立 IIFE，经 MT 共享）=====
   var withTimeout = MT.withTimeout;
   var ensureAmap = MT.ensureAmap;
@@ -1938,9 +1938,41 @@
     var no = opts.no || _lineNoFromName(line.name);
     var tol = opts.tolM != null ? Number(opts.tolM) : 150;
     var ownSrh = srhdataLineStops(city, no) || [];
-    var pathCache = {};
-    function getPath(no2, ring) { if (!no2) return Promise.resolve(null); if (!pathCache[no2]) pathCache[no2] = queryOsmGameLinePath(city, no2, { ring: !!ring, toleranceM: opts.pathTolM }).catch(function () { return null; }); return pathCache[no2]; }
-    return getPath(no, line.isRing).then(function (own) {
+    function _nearestOnWgsPath(wgs, arr) {
+      // 点到线段投影（WGS 数组 [lng,lat]），返回最近距离米、段索引与投影点
+      var kx = 111320 * Math.cos(wgs[1] * Math.PI / 180), ky = 110540, bd = Infinity, bi = 0, bp = null;
+      for (var j = 0; j < arr.length - 1; j++) {
+        var ax = arr[j][0], ay = arr[j][1], bx = arr[j + 1][0], by = arr[j + 1][1];
+        var dx = (bx - ax) * kx, dy = (by - ay) * ky, lx = (wgs[0] - ax) * kx, ly = (wgs[1] - ay) * ky;
+        var L2 = dx * dx + dy * dy || 1e-9, u = Math.max(0, Math.min(1, (lx * dx + ly * dy) / L2));
+        var qx = ax + (bx - ax) * u, qy = ay + (by - ay) * u;
+        var d = Math.hypot((wgs[0] - qx) * kx, (wgs[1] - qy) * ky);
+        if (d < bd) { bd = d; bi = u < 0.5 ? j : j + 1; bp = [qx, qy]; }
+      }
+      return { d: bd, idx: bi, pt: bp || arr[0] };
+    }
+    var pathCache = {}, _ODaudit = window.__officialDraw;
+    function getPath(no2, lineObj) {
+      if (!no2) return Promise.resolve(null);
+      if (!pathCache[no2]) pathCache[no2] = (async function () {
+        var ring = !!(lineObj && lineObj.isRing);
+        var prof = MT.engineProfile ? MT.engineProfile() : null;
+        // 引擎自适应：高德等引擎用 OD.queryLinePaths（GCJ→WGS）；OSM 引擎读 pmtiles 轨道几何；换地图后审计口径不失效
+        if (prof && prof.engine !== 'osm' && _ODaudit && typeof _ODaudit.queryLinePaths === 'function' && lineObj) {
+          try {
+            var ps = await _ODaudit.queryLinePaths(city, lineObj, no2);
+            var arrW = [];
+            (ps || []).forEach(function (pp) { if (pp) pp.forEach(function (pt) { var w = MT.gcj02ToWgs84(pt[0], pt[1]); arrW.push(w); }); });
+            if (arrW.length >= 2) return { ok: true, path: arrW, closed: false, source: 'game-amap', partial: false };
+          } catch (e) {}
+        }
+        var op = await queryOsmGameLinePath(city, no2, { ring: ring, toleranceM: opts.pathTolM }).catch(function () { return null; });
+        if (op) op.source = 'osm-game-rail';
+        return op;
+      })();
+      return pathCache[no2];
+    }
+    return getPath(no, line).then(function (own) {
       var pathWgs = null;
       // 环线只有拿到闭合全圈才可审计；部分视口路径会把站误判为错台
       if (own && own.ok && own.path && own.path.length >= 2 && (!line.isRing || own.closed)) { pathWgs = own.path.slice(); if (own.closed) pathWgs.push(pathWgs[0]); }
@@ -1953,11 +1985,10 @@
         if (wg) r._wgs = [wg.lng, wg.lat];
         var sr = null; for (var i2 = 0; i2 < ownSrh.length; i2++) if (ownSrh[i2].name === s.name) { sr = ownSrh[i2]; break; }
         if (sr) { r.ownPlatformCoordGcj = [sr.lng, sr.lat]; if (isFinite(lng) && isFinite(lat)) r.devOwnSrhdataM = Math.round(MT.haversine([lng, lat], [sr.lng, sr.lat]) * 10) / 10; }
-        if (pathWgs && r._wgs) {
-          var bi = 0, bd = Infinity;
-          for (var j = 0; j < pathWgs.length; j++) { var d = MT.haversine(r._wgs, pathWgs[j]); if (d < bd) { bd = d; bi = j; } }
-          r.devOwnPathM = Math.round(bd * 10) / 10;
-          var g = MT.wgs84ToGcj02(pathWgs[bi][0], pathWgs[bi][1]); r.ownPathCoordGcj = [g[0], g[1]];
+        if (pathWgs && pathWgs.length >= 2 && r._wgs) {
+          var near = _nearestOnWgsPath(r._wgs, pathWgs);
+          r.devOwnPathM = Math.round(near.d * 10) / 10;
+          var g = MT.wgs84ToGcj02(near.pt[0], near.pt[1]); r.ownPathCoordGcj = [g[0], g[1]];
           r.offOwnPath = r.devOwnPathM > tol;
           r.verdict = r.offOwnPath ? 'off_own_path' : 'on_own_path';
         } else if (sr && isFinite(lng) && isFinite(lat)) {
@@ -1965,22 +1996,26 @@
         }
         return r;
       });
+      // 非环线也要防「只加载了半条线瓦片」：若最远站距 path >1500m 视为几何未覆盖整线，全部路径判定作废
+      var _maxDev = 0; recs.forEach(function (r) { if (r.devOwnPathM != null && r.devOwnPathM > _maxDev) _maxDev = r.devOwnPathM; });
+      var _pathTruncated = !!(pathWgs && _maxDev > 1500);
+      if (_pathTruncated) { recs.forEach(function (r) { r.pathAvailable = false; r.offOwnPath = false; r.wrongPlatform = false; r.verdict = 'path_incomplete'; }); pathWgs = null; }
       var partners = [];
       ((GG.lines) || []).forEach(function (l) { if (l === line) return; (l.stations || []).forEach(function (s) { if (s.transferGroupId && recs.some(function (r) { return r.transferGroupId === s.transferGroupId; })) partners.push({ line: l, station: s }); }); });
       var pNos = {}; partners.forEach(function (p) { var pn = _lineNoFromName(p.line.name) || String(p.line.name); if (!pNos[pn]) pNos[pn] = p.line; });
       var keys = Object.keys(pNos);
-      return Promise.all(keys.map(function (k) { return getPath(k, pNos[k].isRing); })).then(function (results) {
+      return Promise.all(keys.map(function (k) { return getPath(k, pNos[k]); })).then(function (results) {
         var pPath = {}; keys.forEach(function (k, i) { var p = results[i]; if (p && p.ok && p.path && p.path.length >= 2) { var arr = p.path.slice(); if (p.closed) arr.push(arr[0]); pPath[k] = arr; } });
         recs.forEach(function (r) {
           if (!r.transferGroupId || !r._wgs) return;
           var candidates = partners.filter(function (p) { return p.station.transferGroupId === r.transferGroupId; });
           var bestP = null;
-          candidates.forEach(function (c) { var k = _lineNoFromName(c.line.name) || String(c.line.name); var pp = pPath[k]; if (!pp) return; var bd = Infinity; for (var j = 0; j < pp.length; j++) { var d = MT.haversine(r._wgs, pp[j]); if (d < bd) bd = d; } if (!bestP || bd < bestP.devM) bestP = { lineName: c.line.name, lineNo: k, devM: Math.round(bd * 10) / 10 }; });
-          if (bestP) { r.nearestOtherLine = bestP; if (r.devOwnPathM != null) { if (r.devOwnPathM > tol && bestP.devM + 20 < r.devOwnPathM) { r.wrongPlatform = true; r.verdict = 'wrong_platform_closer_to_other_line'; } else if (r.offOwnPath) { r.verdict = 'off_own_path_transfer_needs_review'; } } }
+          candidates.forEach(function (c) { var k = _lineNoFromName(c.line.name) || String(c.line.name); var pp = pPath[k]; if (!pp || pp.length < 2) return; var bd = _nearestOnWgsPath(r._wgs, pp).d; if (!bestP || bd < bestP.devM) bestP = { lineName: c.line.name, lineNo: k, devM: Math.round(bd * 10) / 10 }; });
+          if (bestP) { r.nearestOtherLine = bestP; if (r.devOwnPathM != null) { if (r.devOwnPathM != null && r.devOwnPathM > 30 && bestP.devM + 20 < r.devOwnPathM) { r.wrongPlatform = true; r.verdict = 'wrong_platform_closer_to_other_line'; } else if (r.offOwnPath) { r.verdict = 'off_own_path_transfer_needs_review'; } } }
         });
         recs.forEach(function (r) { delete r._wgs; });
         var flagged = recs.filter(function (r) { return r.offOwnPath || r.wrongPlatform; });
-        return { ok: true, lineId: line.id, lineName: line.name, no: no, city: city, pathAvailable: !!pathWgs, pathSource: pathWgs ? 'osm-game-rail' : 'none', pathPartial: !!(own && own.partial), pathChunks: own && own.chunks, tolM: tol, total: recs.length, flaggedCount: flagged.length, flagged: flagged, stations: recs };
+        return { ok: true, lineId: line.id, lineName: line.name, no: no, city: city, pathAvailable: !!pathWgs, pathSource: pathWgs ? ((own && own.source) || 'game-path') : 'none', pathPartial: !!(own && own.partial) || _pathTruncated, pathTruncated: _pathTruncated, pathChunks: own && own.chunks, tolM: tol, total: recs.length, flaggedCount: flagged.length, flagged: flagged, stations: recs };
       });
     });
   }
@@ -2354,5 +2389,5 @@
   MT.queryLine = function (city, lineNo, opts) {
     return _rawQueryLine(city, lineNo, opts).then(function (r) { return applyKnownExtensions(city, lineNo, r, opts); });
   };
-  MT.__amapVersion = '6.5.6';
+  MT.__amapVersion = '6.5.7';
 })();
