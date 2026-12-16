@@ -55,6 +55,64 @@ test('ring closure segment count = station count', () => {
   assert.equal(segs.length, N, 'ring must have N segments incl closure');
 });
 
+test('OD.drawNodes ring writes N closure anchors and honours skipFinish', async () => {
+  const c = sandbox();
+  let finished = 0;
+  c.__officialDraw.finishEdit = () => { finished++; };
+  const sts = [{ name: 'a', latlng: { lat: 39.90, lng: 116.35 } }, { name: 'b', latlng: { lat: 39.90, lng: 116.45 } }, { name: 'c', latlng: { lat: 39.95, lng: 116.45 } }, { name: 'd', latlng: { lat: 39.95, lng: 116.35 } }];
+  c.G.lines = [{ id: 'R1', name: '环线', isRing: false, stations: sts, segmentAnchors: [], pendingAnchors: [] }];
+  const fit = [[[116.40, 39.90]], [[116.45, 39.925]], [[116.40, 39.95]], [[116.35, 39.925]]];
+  const res = await c.__officialDraw.drawNodes('R1', fit, { skipFinish: true, isRing: true });
+  assert.equal(res.segs, 4, 'ring must store N segments incl closing segment');
+  assert.equal(res.isRing, true);
+  assert.equal(c.G.lines[0].segmentAnchors.length, 4);
+  assert.equal(finished, 0, 'skipFinish must not call finishEdit');
+  assert.ok(Math.abs(c.G.lines[0].segmentAnchors[3][0].lat - 39.925) < 1e-9 && Math.abs(c.G.lines[0].segmentAnchors[3][0].lng - 116.35) < 1e-9);
+});
+
+test('MT.queryOsmGameLinePath stitches tile-split ring chunks into a closed path', async () => {
+  const c = sandbox();
+  load(c, 'scripts/funcs/query/mt-amap.js');
+  const A = [116.35, 39.90], B = [116.45, 39.90], C = [116.45, 39.95], D = [116.35, 39.95];
+  const chunks = [
+    { geometry: { type: 'LineString', coordinates: [C, [116.40, 39.95], D] }, properties: { ref: '2', nameZh: '北京地铁2号线' } },
+    { geometry: { type: 'LineString', coordinates: [A, [116.40, 39.90], B] }, properties: { ref: '2', nameZh: '北京地铁2号线' } },
+    { geometry: { type: 'LineString', coordinates: [D, [116.35, 39.925], A] }, properties: { ref: '2', nameZh: '北京地铁2号线' } },
+    { geometry: { type: 'LineString', coordinates: [B, [116.45, 39.925], C] }, properties: { ref: '2', nameZh: '北京地铁2号线' } },
+    { geometry: { type: 'LineString', coordinates: [[116.50, 39.90], [116.50, 39.95]] }, properties: { ref: '13', nameZh: '北京地铁13号线' } },
+  ];
+  c.G.mlMap = { getStyle: () => ({ sources: { 'metro-osm-official-transit-pmtiles-china': {} } }), querySourceFeatures: () => chunks };
+  const r = await c.__metroToolkit.queryOsmGameLinePath('beijing', '2', { ring: true });
+  assert.equal(r.ok, true);
+  assert.equal(r.closed, true);
+  assert.equal(r.used, 4);
+  assert.equal(r.partial, false);
+  assert.ok(r.path.length >= 8, 'ring path must include all stitched vertices');
+});
+
+test('MT.auditStationPlatforms flags a transfer station sitting on the partner line instead of its own path', async () => {
+  const c = sandbox();
+  load(c, 'scripts/funcs/query/mt-amap.js');
+  const A = [116.35, 39.90], B = [116.45, 39.90], C = [116.45, 39.95], D = [116.35, 39.95];
+  const ring = { geometry: { type: 'LineString', coordinates: [A, [116.40, 39.90], B, [116.45, 39.925], C, [116.40, 39.95], D, [116.35, 39.925], A] }, properties: { ref: '2' } };
+  const partner = { geometry: { type: 'LineString', coordinates: [[116.452, 39.90], [116.452, 39.93], [116.452, 39.95], [116.452, 39.96]] }, properties: { ref: '13' } };
+  c.G.mlMap = { getStyle: () => ({ sources: { 'metro-osm-official-transit-pmtiles-china': {} } }), querySourceFeatures: () => [ring, partner] };
+  const mk = (n, wgs, extra) => Object.assign({ name: n, latlng: { lng: wgs[0], lat: wgs[1] }, latlngWgs: { lng: wgs[0], lat: wgs[1] } }, extra || {});
+  c.G.lines = [
+    { id: 'L2', name: '北京地铁2号线', isRing: true, stations: [mk('积水潭', A), mk('鼓楼大街', B), mk('东直门', [116.452, 39.95], { isTransfer: true, transferGroupId: 'G1' }), mk('西直门', D)] },
+    { id: 'L13', name: '北京地铁13号线', isRing: false, stations: [mk('东直门', [116.452, 39.95], { isTransfer: true, transferGroupId: 'G1' })] },
+  ];
+  const rep = await c.__metroToolkit.auditStationPlatforms({ city: 'beijing', lineId: 'L2', tolM: 50 });
+  assert.equal(rep.ok, true);
+  assert.equal(rep.pathAvailable, true);
+  const bad = rep.stations.find((s) => s.name === '东直门');
+  assert.ok(bad.devOwnPathM > 50, 'station must be measurably off its own line path');
+  assert.equal(bad.wrongPlatform, true, 'station closer to partner line must be flagged wrongPlatform');
+  assert.equal(bad.nearestOtherLine.lineNo, '13');
+  assert.equal(rep.stations.find((s) => s.name === '积水潭').wrongPlatform, false);
+  assert.ok(rep.flaggedCount >= 1);
+});
+
 (async () => {
   let pass = 0, fail = 0;
   for (const t of tests) {

@@ -22,7 +22,7 @@
 (function () {
   'use strict';
   var MT = window.__metroToolkit = window.__metroToolkit || {};
-  if (MT.__amapVersion === '6.5.3') return; // 版本守卫：本拆分文件已注入
+  if (MT.__amapVersion === '6.5.6') return; // 版本守卫：本拆分文件已注入
   // ===== 取 mt-core 共享依赖（拆分后独立 IIFE，经 MT 共享）=====
   var withTimeout = MT.withTimeout;
   var ensureAmap = MT.ensureAmap;
@@ -790,6 +790,97 @@
       ok: false, reason: 'OSM 查询超时（快速失败 ' + overallMs + 'ms；游戏内 OSM 无数据且 Overpass 未响应）',
       city: city, lineNo: no, dataSource: 'osm'
     });
+  }
+
+  // 游戏内 OSM 轨道几何读取（公开 API，WGS-84）：把 pmtiles 矢量源里按瓦片切碎的线路段拼成完整路径。
+  //   - 签名: queryOsmGameLinePath(city, lineNo, opts) → Promise<{ok,path,closed,chunks,used,partial}>
+  //   - opts: { ring, toleranceM=80, layer='urban_rail_lines', routeName }
+  //   - 注意: querySourceFeatures 仅返回当前视口/已加载瓦片的要素；partial=true 时必须如实标注，不得当全线走向。
+  function queryOsmGameLinePath(city, lineNo, opts) {
+    opts = opts || {};
+    try {
+      var GG = window.G || {};
+      var ml = GG.mlMap || GG.map;
+      if (!ml || typeof ml.querySourceFeatures !== 'function') return Promise.resolve({ ok: false, reason: 'no-vector-map' });
+      var no = _normLineNo(lineNo);
+      var layer = opts.layer || 'urban_rail_lines';
+      var sources = [];
+      try { var st = ml.getStyle && ml.getStyle(); if (st && st.sources) { for (var sid in st.sources) if (/official-transit-pmtiles|official_transit|urban_rail/i.test(sid)) sources.push(sid); } } catch (e) {}
+      if (!sources.length) return Promise.resolve({ ok: false, reason: 'no-osm-rail-source' });
+      var seen = {}, chunks = [], featCount = 0;
+      function matchTarget(p) {
+        if (!p) return false;
+        var ref = String(p.ref == null ? '' : p.ref).trim();
+        if (ref && ref === String(no)) return true;
+        var lk = String(p.lineKey || '').split('|');
+        if (lk.length >= 3 && String(lk[2]).trim() === String(no)) return true;
+        // 名称匹配防子串误伤：'2号线' 不等于 '12号线'，'Line 2' 不等于 'Line 20'
+        var nm = String(p.nameZh || p.name || '');
+        var reZh = new RegExp('(^|[^0-9A-Za-z])' + no + '号线');
+        var reEn = new RegExp('(^|[^A-Za-z0-9])Line\\s+' + no + '($|[^A-Za-z0-9])');
+        return reZh.test(nm) || reEn.test(nm) || !!(opts.routeName && nm.indexOf(opts.routeName) >= 0);
+      }      function pushCoords(geom) {
+        if (!geom) return;
+        var lines = geom.type === 'LineString' ? [geom.coordinates] : geom.type === 'MultiLineString' ? geom.coordinates : [];
+        lines.forEach(function (line) {
+          if (!Array.isArray(line) || line.length < 2) return;
+          var pts = [];
+          for (var i = 0; i < line.length; i++) { var c = line[i]; if (!c || !isFinite(c[0]) || !isFinite(c[1])) continue; var lng = +c[0], lat = +c[1]; if (lng < -180 || lng > 180 || lat < -90 || lat > 90) continue; if (pts.length && Math.abs(pts[pts.length - 1][0] - lng) < 1e-7 && Math.abs(pts[pts.length - 1][1] - lat) < 1e-7) continue; pts.push([lng, lat]); }
+          if (pts.length < 2) return;
+          var a = pts[0], z = pts[pts.length - 1];
+          var key = pts.length + '|' + Math.min(a[0], z[0]).toFixed(5) + '|' + Math.max(a[0], z[0]).toFixed(5) + '|' + Math.min(a[1], z[1]).toFixed(5) + '|' + Math.max(a[1], z[1]).toFixed(5);
+          if (seen[key]) return; seen[key] = true; chunks.push(pts);
+        });
+      }
+      sources.forEach(function (sid) {
+        try {
+          var feats = [];
+          try { feats = ml.querySourceFeatures(sid, { sourceLayer: layer }) || []; } catch (e) {}
+          if (!feats.length) { try { feats = ml.querySourceFeatures(sid) || []; } catch (e2) {} }
+          for (var i = 0; i < feats.length; i++) { var f = feats[i]; if (!f || !f.geometry) continue; if (!matchTarget(f.properties || {})) continue; featCount++; pushCoords(f.geometry); }
+        } catch (e3) {}
+      });
+      if (!chunks.length) return Promise.resolve({ ok: false, reason: 'no-osm-route-feature', sources: sources });
+      function dm(a, b) { return MT.haversine(a, b); }
+      // 默认 450m：OSM 矢量瓦片在切片边界会裁掉/保留重叠加边，相邻切片端点常差 200-400m（不是断裂）；
+      // 反向重复轨迹（上下行各一份）用 overlapFrac 跳过，防沿原路折返。
+      var tol = opts.toleranceM != null ? Number(opts.toleranceM) : 900; // 矢量瓦片 z11 裁切重叠边端点可差 ~600m
+      var seed = 0; for (var si = 1; si < chunks.length; si++) if (chunks[si].length > chunks[seed].length) seed = si;
+      var used = new Array(chunks.length).fill(false); used[seed] = true;
+      var path = chunks[seed].slice();
+      function nearPath(pt, radius) { for (var q = 0; q < path.length; q++) { if (MT.haversine(pt, path[q]) <= radius) return true; } return false; }
+      // 只统计内部顶点：候选段的首/末点本来就要接在现有路径端点上（闭合段末点=路径起点），不能算作重合。
+      function overlapFrac(pts) { if (!path.length || pts.length <= 2) return 0; var cnt = 0, tot = 0, step = Math.max(1, Math.floor((pts.length - 2) / 12)); for (var q = 1; q < pts.length - 1; q += step) { tot++; if (nearPath(pts[q], 25)) cnt++; } return tot ? cnt / tot : 0; }
+      var changed = true;
+      while (changed) {
+        changed = false;
+        var tail = path[path.length - 1], cands = [];
+        for (var ci = 0; ci < chunks.length; ci++) { if (used[ci]) continue; var c = chunks[ci]; var d0 = dm(tail, c[0]), d1 = dm(tail, c[c.length - 1]); if (d0 <= tol) cands.push({ i: ci, d: d0, rev: false, pts: c }); if (d1 <= tol) cands.push({ i: ci, d: d1, rev: true, pts: c.slice().reverse() }); }
+        cands.sort(function (a, b) { return a.d - b.d; });
+        for (var qi = 0; qi < cands.length; qi++) {
+          var cand = cands[qi];
+          if (overlapFrac(cand.pts) > 0.5) { used[cand.i] = true; continue; } // 反向副本/重复切片：丢弃，不算未用
+          used[cand.i] = true; for (var ai = 1; ai < cand.pts.length; ai++) path.push(cand.pts[ai]); changed = true; break;
+        }
+      }
+      changed = true;
+      while (changed) {
+        changed = false;
+        var head = path[0], cands2 = [];
+        for (var cj = 0; cj < chunks.length; cj++) { if (used[cj]) continue; var c2 = chunks[cj]; var e0 = dm(head, c2[c2.length - 1]), e1 = dm(head, c2[0]); if (e0 <= tol) cands2.push({ i: cj, d: e0, pts: c2 }); if (e1 <= tol) cands2.push({ i: cj, d: e1, pts: c2.slice().reverse() }); }
+        cands2.sort(function (a, b) { return a.d - b.d; });
+        for (var q2 = 0; q2 < cands2.length; q2++) {
+          var cand2 = cands2[q2]; var pts2 = cand2.pts;
+          // 前向接头部：cand2.pts 的末点靠近 head；若 pts2 反向则先翻转使其正向为 尾→头
+          var addPts = pts2.slice(); addPts.pop(); if (overlapFrac(addPts) > 0.5) { used[cand2.i] = true; continue; }
+          used[cand2.i] = true; path = addPts.concat(path); changed = true; break;
+        }
+      }
+      var usedCount = used.filter(Boolean).length;
+      var closed = false;
+      if (path.length > 3 && dm(path[0], path[path.length - 1]) <= tol) { closed = true; path.pop(); }
+      return Promise.resolve({ ok: true, path: path, closed: closed, chunks: chunks.length, used: usedCount, partial: (!closed && usedCount < chunks.length), sources: sources, toleranceM: tol });
+    } catch (e) { return Promise.resolve({ ok: false, reason: 'osm-game-path-error: ' + String(e && e.message || e) }); }
   }
 
   // 公共 Overpass 回退实现（从原 queryOsmOverpass 提取）：游戏内 API 无数据时才走这里。
@@ -1685,30 +1776,63 @@
     function assemble(stops) {
       if (!stops || stops.length < 3) return Promise.resolve(fail('环线站点不足（' + (stops ? stops.length : 0) + '）'));
       var n = stops.length;
-      var segPromises = [];
-      for (var i = 0; i < n; i++) {
-        (function (idx) {
-          var A = stops[idx], B = stops[(idx + 1) % n];
-          segPromises.push(queryTransferStops(city, [A.lng, A.lat], [B.lng, B.lat], filter).then(function (qr) {
-            if (qr && qr.ok && qr.path && qr.path.length >= 2) {
-              var fit = fitSegmentNodes([A, B], qr.path, { density: opts.density, tolerance: opts.tolerance, endPadM: opts.endPadM });
-              var seg = (fit && fit[0]) ? fit[0] : [];
-              return curvatureThin(seg, { density: opts.density || 'standard', tolerance: opts.tolerance });
+      // 走向优先：游戏内 OSM 官方轨道几何（WGS→GCJ 后与 srhdata 站坐标同帧）；无几何才退回站间中点样条。
+      var pathP = (opts.useOsmPath === false || typeof queryOsmGameLinePath !== 'function') ? Promise.resolve(null) : queryOsmGameLinePath(city, no, { ring: true, toleranceM: opts.pathTolM }).catch(function () { return null; });
+      return pathP.then(function (op) {
+        var nodes = null, pathQuality = 'midpoint', osmInfo = null;
+        // 环线必须拿到闭合全圈才可用：视口/已加载瓦片不全时 path 只覆盖部分线路，切勿把未覆盖站吸到错误顶点
+        if (op && op.ok && op.path && op.path.length >= 3 && op.closed) {
+          try {
+            var wgs = op.path.slice();
+            wgs.push(wgs[0]);
+            var pg = wgs.map(function (p) { return MT.wgs84ToGcj02(p[0], p[1]); });
+            if (pg.length > 1 && MT.haversine(pg[0], pg[pg.length - 1]) < 1) pg.pop();
+            var L = pg.length;
+            function nearIdxOn(path, pt) { var bi = 0, bd = Infinity; for (var j = 0; j < path.length; j++) { var dx = (pt.lng - path[j][0]) * 111320 * Math.cos(pt.lat * Math.PI / 180), dy = (pt.lat - path[j][1]) * 110540, d = dx * dx + dy * dy; if (d < bd) { bd = d; bi = j; } } return bi; }
+            var proj = stops.map(function (st) { return nearIdxOn(pg, st); });
+            // 方向对齐：OSM 路径方向可能与站序相反，否则每段取整圈长弧 → 节点爆量/顺序错
+            var fwdSum = 0, revSum = 0;
+            for (var oi = 0; oi < n; oi++) { fwdSum += (proj[(oi + 1) % n] - proj[oi] + L) % L; revSum += (proj[oi] - proj[(oi + 1) % n] + L) % L; }
+            var reversed = revSum < fwdSum;
+            if (reversed) { pg.reverse(); proj = stops.map(function (st) { return nearIdxOn(pg, st); }); }
+            // 站台贴线：每站坐标投到本线自己的 OSM 路径最近点（GCJ），统一交给 fitSegmentNodes/curvatureThin
+            stops = stops.map(function (st, si) { var idx = proj[si]; return { name: st.name, lng: pg[idx][0], lat: pg[idx][1], isTransfer: !!st.isTransfer, srhLng: st.lng, srhLat: st.lat }; });
+            var tolC = opts.tolerance != null ? opts.tolerance : 12;
+            var out = [], fitOk = 0, fbN = 0;
+            for (var i = 0; i < n; i++) {
+              var A = stops[i], B = stops[(i + 1) % n];
+              var a = proj[i], b = proj[(i + 1) % n];
+              var sub = [];
+              if (a === b) sub = [pg[a]];
+              else if (a < b) sub = pg.slice(a, b + 1);
+              else if (op.closed) sub = pg.slice(a).concat(pg.slice(0, b + 1));
+              else sub = [pg[a], pg[b]];
+              if (sub.length >= 2) {
+                var fit = fitSegmentNodes([A, B], sub, { tolerance: tolC, endPadM: opts.endPadM });
+                var dense = (fit && fit[0]) ? fit[0] : [];
+                var thin = dense.length >= 3 ? curvatureThin(dense, { tolerance: tolC, maxSpacing: 1000, minGap: 80 }) : dense;
+                if (thin && thin.length) { out.push(thin); fitOk++; continue; }
+              }
+              out.push([[(A.lng + B.lng) / 2, (A.lat + B.lat) / 2]]); fbN++;
             }
-            return [[(A.lng + B.lng) / 2, (A.lat + B.lat) / 2]];
-          }).catch(function () {
-            return [[(A.lng + B.lng) / 2, (A.lat + B.lat) / 2]];
-          }));
-        })(i);
-      }
-      return Promise.all(segPromises).then(function (nodes) {
+            nodes = out; pathQuality = fitOk > 0 ? 'osm' : 'midpoint';
+            osmInfo = { chunks: op.chunks, used: op.used, partial: !!op.partial, closed: !!op.closed, fitSegs: fitOk, fallbackSegs: fbN, pathVertices: L, toleranceM: op.toleranceM, pathReversed: reversed, calibratedStations: true };
+            if (op.partial) warnings.push('⚠️ OSM 轨道几何仅覆盖当前视口（' + op.used + '/' + op.chunks + ' 段），未覆盖段用中点样条估算');
+          } catch (e) { nodes = null; }
+        }
+        if (!nodes || !nodes.length) {
+          nodes = [];
+          for (var k = 0; k < n; k++) { var A2 = stops[k], B2 = stops[(k + 1) % n]; nodes.push([[(A2.lng + B2.lng) / 2, (A2.lat + B2.lat) / 2]]); }
+          pathQuality = 'midpoint';
+        }
         var totalNodes = nodes.reduce(function (a, s) { return a + s.length; }, 0);
         var result = {
           ok: true, city: city, lineNo: no, lineName: (city || '') + '地铁' + no + '号线',
           isRing: true, color: color || '#888888', trainType: spec.trainType, trainCars: spec.trainCars, maxSpeedKmh: spec.maxSpeedKmh,
           stations: stops, nodes: nodes, totalNodes: totalNodes,
-          lineNames: [no + '号线'], warnings: warnings.concat(['环线完整闭环（' + stops.length + '站）']),
-          dataSource: 'game-amap'
+          lineNames: [no + '号线'], dataSource: pathQuality === 'osm' ? 'game-amap+osm-path' : 'game-amap',
+          pathQuality: pathQuality, estimated: pathQuality !== 'osm', needsPath: pathQuality !== 'osm', osm: osmInfo,
+          warnings: warnings.concat(['环线完整闭环（' + stops.length + '站）'], [pathQuality === 'osm' ? ('走向节点由游戏内 OSM 轨道几何拟合（' + osmInfo.fitSegs + '/' + n + ' 段，' + (osmInfo.closed ? '闭环' : '非闭环') + '）') : '无可用轨道几何：节点为站间中点样条（estimated=true，必须复检）'])
         };
         result.table = formatLineTable(result);
         return result;
@@ -1774,6 +1898,78 @@
     return seq.then(function () { return assemble(resolved); });
   }
 
+  // ===== 线路站台坐标归属审计（换乘站重点）：判断站是否在本线自己的站台/轨道几何上 =====
+  //   - 签名: srhdataLineStops(city, no) → [{name,lng,lat}] | null（GCJ-02，自线官方站表）
+  //   - 签名: auditStationPlatforms({city,lineId|line,no,tolM=60,pathTolM}) → Promise<报告>
+  //   - 判定: ① devOwnPathM = 站到本线 OSM 轨道几何最近距离；>tolM → offOwnPath
+  //           ② 换乘站：最近伙伴线几何距离 + 20m 仍小于 devOwnPathM → wrongPlatform（站在别的线站台上）
+  //           ③ 无本线几何时回退 srhdata 自线站坐标比对，但明确标注未验证走向归属
+  function srhdataLineStops(city, no) {
+    var lines = _srhLinesFor(city); if (!lines) return null;
+    var n = _normLineNo(no), best = null;
+    for (var i = 0; i < lines.length; i++) { if (_normLineNo(lines[i].ln) === n && (!best || (lines[i].st || []).length > (best.st || []).length)) best = lines[i]; }
+    if (!best) return null;
+    var parsed = _parseSrhStops(best.st || []);
+    return parsed.map(function (s) { return { name: s.name, lng: s.lng, lat: s.lat, isTransfer: !!s.isTransfer }; });
+  }
+  function _lineNoFromName(name) { var m = /([0-9]+(?:\.[0-9]+)?|[A-Za-z]?[0-9]+)\s*号线/.exec(String(name || '')); return m ? m[1] : ''; }
+  function auditStationPlatforms(opts) {
+    opts = opts || {};
+    var GG = window.G || {};
+    var line = opts.line;
+    if (!line && opts.lineId) line = ((GG.lines) || []).filter(function (l) { return String(l.id) === String(opts.lineId); })[0];
+    if (!line || !line.stations) return Promise.resolve({ ok: false, reason: 'line_not_found' });
+    var city = opts.city || GG.cityKey || '';
+    var no = opts.no || _lineNoFromName(line.name);
+    var tol = opts.tolM != null ? Number(opts.tolM) : 150;
+    var ownSrh = srhdataLineStops(city, no) || [];
+    var pathCache = {};
+    function getPath(no2, ring) { if (!no2) return Promise.resolve(null); if (!pathCache[no2]) pathCache[no2] = queryOsmGameLinePath(city, no2, { ring: !!ring, toleranceM: opts.pathTolM }).catch(function () { return null; }); return pathCache[no2]; }
+    return getPath(no, line.isRing).then(function (own) {
+      var pathWgs = null;
+      // 环线只有拿到闭合全圈才可审计；部分视口路径会把站误判为错台
+      if (own && own.ok && own.path && own.path.length >= 2 && (!line.isRing || own.closed)) { pathWgs = own.path.slice(); if (own.closed) pathWgs.push(pathWgs[0]); }
+      var recs = (line.stations || []).map(function (s, idx) {
+        var ll = s.latlng || {}, lng = Number(ll.lng), lat = Number(ll.lat);
+        var wg = null;
+        if (s.latlngWgs && isFinite(s.latlngWgs.lng) && isFinite(s.latlngWgs.lat)) wg = { lng: Number(s.latlngWgs.lng), lat: Number(s.latlngWgs.lat) };
+        else if (isFinite(lng) && isFinite(lat)) { var cw = MT.gcj02ToWgs84(lng, lat); wg = { lng: cw[0], lat: cw[1] }; }
+        var r = { name: s.name, idx: idx, isTransfer: !!s.isTransfer, transferGroupId: s.transferGroupId || null, latlng: { lng: lng, lat: lat }, ownPathCoordGcj: null, devOwnPathM: null, devOwnSrhdataM: null, wrongPlatform: false, offOwnPath: false, nearestOtherLine: null, verdict: 'unknown', pathAvailable: !!pathWgs };
+        if (wg) r._wgs = [wg.lng, wg.lat];
+        var sr = null; for (var i2 = 0; i2 < ownSrh.length; i2++) if (ownSrh[i2].name === s.name) { sr = ownSrh[i2]; break; }
+        if (sr) { r.ownPlatformCoordGcj = [sr.lng, sr.lat]; if (isFinite(lng) && isFinite(lat)) r.devOwnSrhdataM = Math.round(MT.haversine([lng, lat], [sr.lng, sr.lat]) * 10) / 10; }
+        if (pathWgs && r._wgs) {
+          var bi = 0, bd = Infinity;
+          for (var j = 0; j < pathWgs.length; j++) { var d = MT.haversine(r._wgs, pathWgs[j]); if (d < bd) { bd = d; bi = j; } }
+          r.devOwnPathM = Math.round(bd * 10) / 10;
+          var g = MT.wgs84ToGcj02(pathWgs[bi][0], pathWgs[bi][1]); r.ownPathCoordGcj = [g[0], g[1]];
+          r.offOwnPath = r.devOwnPathM > tol;
+          r.verdict = r.offOwnPath ? 'off_own_path' : 'on_own_path';
+        } else if (sr && isFinite(lng) && isFinite(lat)) {
+          r.verdict = r.devOwnSrhdataM > 30 ? 'off_own_srhdata' : 'matches_srhdata_no_path_verification';
+        }
+        return r;
+      });
+      var partners = [];
+      ((GG.lines) || []).forEach(function (l) { if (l === line) return; (l.stations || []).forEach(function (s) { if (s.transferGroupId && recs.some(function (r) { return r.transferGroupId === s.transferGroupId; })) partners.push({ line: l, station: s }); }); });
+      var pNos = {}; partners.forEach(function (p) { var pn = _lineNoFromName(p.line.name) || String(p.line.name); if (!pNos[pn]) pNos[pn] = p.line; });
+      var keys = Object.keys(pNos);
+      return Promise.all(keys.map(function (k) { return getPath(k, pNos[k].isRing); })).then(function (results) {
+        var pPath = {}; keys.forEach(function (k, i) { var p = results[i]; if (p && p.ok && p.path && p.path.length >= 2) { var arr = p.path.slice(); if (p.closed) arr.push(arr[0]); pPath[k] = arr; } });
+        recs.forEach(function (r) {
+          if (!r.transferGroupId || !r._wgs) return;
+          var candidates = partners.filter(function (p) { return p.station.transferGroupId === r.transferGroupId; });
+          var bestP = null;
+          candidates.forEach(function (c) { var k = _lineNoFromName(c.line.name) || String(c.line.name); var pp = pPath[k]; if (!pp) return; var bd = Infinity; for (var j = 0; j < pp.length; j++) { var d = MT.haversine(r._wgs, pp[j]); if (d < bd) bd = d; } if (!bestP || bd < bestP.devM) bestP = { lineName: c.line.name, lineNo: k, devM: Math.round(bd * 10) / 10 }; });
+          if (bestP) { r.nearestOtherLine = bestP; if (r.devOwnPathM != null) { if (r.devOwnPathM > tol && bestP.devM + 20 < r.devOwnPathM) { r.wrongPlatform = true; r.verdict = 'wrong_platform_closer_to_other_line'; } else if (r.offOwnPath) { r.verdict = 'off_own_path_transfer_needs_review'; } } }
+        });
+        recs.forEach(function (r) { delete r._wgs; });
+        var flagged = recs.filter(function (r) { return r.offOwnPath || r.wrongPlatform; });
+        return { ok: true, lineId: line.id, lineName: line.name, no: no, city: city, pathAvailable: !!pathWgs, pathSource: pathWgs ? 'osm-game-rail' : 'none', pathPartial: !!(own && own.partial), pathChunks: own && own.chunks, tolM: tol, total: recs.length, flaggedCount: flagged.length, flagged: flagged, stations: recs };
+      });
+    });
+  }
+
   // ===== 导出 =====
   // 统一 POI 搜索：公开 API
   MT.placeSearch = placeSearch;
@@ -1787,6 +1983,9 @@
   MT.queryLineStopsByPOI = queryLineStopsByPOI;
   // 环线完整闭环查询（2026-08-23 新增）：公开 API
   MT.queryRingLine = queryRingLine;
+  MT.queryOsmGameLinePath = queryOsmGameLinePath;
+  MT.auditStationPlatforms = auditStationPlatforms;
+  MT.srhdataLineStops = srhdataLineStops;
   // 清查询缓存（2026-08-23 新增）：开发/会话中清掉旧的环线缓存等。公开 API
   MT.clearQueryCache = function () { _qCache = {}; return true; };
   // 游戏线路只读：公开 API（统一共享）
@@ -2140,5 +2339,5 @@
   MT.queryLine = function (city, lineNo, opts) {
     return _rawQueryLine(city, lineNo, opts).then(function (r) { return applyKnownExtensions(city, lineNo, r, opts); });
   };
-  MT.__amapVersion = '6.5.3';
+  MT.__amapVersion = '6.5.6';
 })();

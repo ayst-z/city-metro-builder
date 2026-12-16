@@ -1,12 +1,12 @@
 # city-metro-builder · 地铁绘制与全自动经营托管技能
 
-`beta1.3.1`（2026-11-15 已发布；页面自检工具沿用 beta2 命名）
+`beta1.3.2`（2026-12-16 候选构建，本地门禁通过；页面自检工具沿用 beta2 命名）
 
 在 [Cities Designers](https://www.citiesdesigners.com)（城市设计师·地铁模拟）里，用**游戏官方接口**绘制地铁线路、按规划图复刻线网、并全自动托管经营。本仓库是一个 Agent Skill：加载即用的指南（`SKILL.md`）+ 可注入工具箱（`scripts/funcs/`）+ 离线图像管线（`scripts/plan-map.py`）+ 回归测试（`_dev/`）；所有线路数据可查询、可检查、可回滚。
 
 ## 下载
 
-`city-metro-builder-beta1.3.1-clean.zip` 已随 [beta1.3.1 Release](https://github.com/ayst-z/city-metro-builder/releases/tag/beta1.3.1) 发布；zip 的 size/sha256 记录在仓库根 `README.md`（包内不写自引用数字）。已发布的历史版本 `beta1.2` 仍保留在 [GitHub Releases](https://github.com/ayst-z/city-metro-builder/releases)。此前未发布的 beta2 本地 zip 只是本过程的历史中间件（非正式版，已被 beta1.3.1 取代），不随本包发布；解压 zip 即为技能目录，不含赞赏码。仓库本体含赞赏码（见文末），发行包不含。
+`city-metro-builder-beta1.3.2-clean.zip` 随 beta1.3.2 Release 发布（以 release/release.json 为准）；zip 的 size/sha256 记录在仓库根 `README.md`（包内不写自引用数字）。已发布的历史版本 `beta1.2` 仍保留在 [GitHub Releases](https://github.com/ayst-z/city-metro-builder/releases)。此前未发布的 beta2 本地 zip 只是本过程的历史中间件（非正式版，已被 beta1.3.1 取代），不随本包发布；解压 zip 即为技能目录，不含赞赏码。仓库本体含赞赏码（见文末），发行包不含。
 
 ## 界面预览
 
@@ -127,6 +127,14 @@ docs/                       本文档集 / 截图 / 第三方声明
 ```
 
 ## 更新日志
+
+### beta1.3.2（2026-12-16，候选构建）
+
+- **环线绘制修复**：OSM 引擎从游戏内 pmtiles `urban_rail_lines` 缝合本线轨道几何（ref/lineKey 精确匹配，防 2 号线误吸 12 号线；反向重复段去重），按站序定向；完整闭环才使用，部分视口回退 midpoint 并标 `estimated`。
+- **节点/站台统一管线**：环线站点投影贴到本线路径；`OD.queryLinePaths` OSM 引擎返回定向 GCJ 逐段路径，`OD.rebuildNodesFromAmap`/`K.resolveLineCoord`/`calibrateStationToLine` 复用；节点只走 `MT.fitSegmentNodes`+`curvatureThin`（每段约 1–7 节点，实测北京 2 号线 18 段 63 锚点）。
+- **环线收尾**：`OD.drawNodes` 支持 isRing N 段（含闭合段）与 skipFinish；`OE.buildLine` 环线走 `top.completeRingLine`、普通线走 `confirmCreateLine`，返回 `isRing/ringComplete/finalized/editMode`，未完成写 warnings。
+- **换乘站台归属审计**：`MT.auditStationPlatforms({city,lineId,tolM=150})` 比较本线/伙伴线自有 OSM 几何，`partnerDev+20m<devOwnPathM` 判 `wrongPlatform`；部分路径不回退误判。
+- **版本**：MT amap 6.5.6、OD 2.60.5、OE 1.1.9；离线回归 7/7、test-branch-ring 6/6；实机北京 2 号线 isRing=true、18 段 63 锚点、checkLine3x pass。
 
 ### beta1.3.1（2026-11-15，已发布；内部自检工具仍名 beta2）
 

@@ -24,7 +24,7 @@
  */
 (function () {
   'use strict';
-  if (window.__officialDraw && window.__officialDraw.__version === '2.60.3') return; // 版本守卫：已有同版本则跳过（旧版可覆盖更新）
+  if (window.__officialDraw && window.__officialDraw.__version === '2.60.5') return; // 版本守卫：已有同版本则跳过（旧版可覆盖更新）
 
   var G = window.G;
   var top = window.top;
@@ -62,7 +62,7 @@
   }
 
   window.__officialDraw = {
-    __version: '2.60.3',
+    __version: '2.60.5',
 
     // 节点密度档位（2026-08-16 整合：档位→容错映射，与 rebuildNodesFromAmap 的 _densityTol 一致）
     //   sparse=15m / standard=12m / dense=8m（容错），参数由 adaptiveDensity(tol) 算出（devM=maxSpacing/minGapM/curveGapM 等）
@@ -647,28 +647,33 @@
         var _gn = _Kn.confirmDangerous('drawNodes', { line: line.name });
         if (_gn.blocked) return { blocked: true, level: _gn.level, message: _gn.message };
       }
+      // 环线：N 站 = N 段（最后一段为末站→首站闭合段的锚点）；普通线 N-1 段
+      var isRing = !!line.isRing || !!opts.isRing;
+      var stN = (line.stations || []).length;
+      var need = isRing ? Math.max(0, stN) : Math.max(0, stN - 1);
       var _sa = [];
-      for (var i = 0; i < (line.stations || []).length - 1; i++) {
+      for (var i = 0; i < need; i++) {
         var seg = (fitNodes && fitNodes[i]) || [];
         _sa.push(seg.map(function (p) { return { lat: p[1], lng: p[0] }; }));
       }
-      line.segmentAnchors = _sa;
-      line.pendingAnchors = [];
-      // 空段兜底补中点
+      // 空段兜底补中点（环线闭合段取末站↔首站；不得留空段）
       var emptySegs = 0;
       for (var j = 0; j < _sa.length; j++) {
         if (!_sa[j] || !_sa[j].length) {
           emptySegs++;
-          var _a = line.stations[j], _b = line.stations[j + 1];
+          var _a = line.stations[j], _b = line.stations[isRing ? (j + 1) % stN : j + 1];
           if (_a && _b && _a.latlng && _b.latlng) _sa[j] = [{ lat: (_a.latlng.lat + _b.latlng.lat) / 2, lng: (_a.latlng.lng + _b.latlng.lng) / 2 }];
         }
       }
+      line.segmentAnchors = _sa;
+      line.pendingAnchors = [];
       ['_curvePts', '_curvePtsWgs', '_segAnchSaveCache'].forEach(function (k) { try { line[k] = null; } catch (e) {} });
       try { top.redrawLine(line); } catch (e) {}
       try { top.refreshStationDots(line); } catch (e) {}
-      try { this.finishEdit(lineId); } catch (e) {}
+      // opts.skipFinish=true：由调用方（OE.buildLine）用 completeRingLine/confirmCreateLine 统一收尾并验收编辑态
+      if (!opts.skipFinish) { try { this.finishEdit(lineId); } catch (e) {} }
       if (typeof setMetroPerformanceMode === 'function') { try { setMetroPerformanceMode(false); } catch (e) {} }
-      return { totalNodes: _sa.reduce(function (a, s) { return a + s.length; }, 0), emptySegs: emptySegs };
+      return { totalNodes: _sa.reduce(function (a, s) { return a + s.length; }, 0), emptySegs: emptySegs, isRing: isRing, segs: _sa.length };
     },
 
     /** 高德/OSM 比对检查（用户定义：检查应含 颜色/名字/站位置/节点/密度/拟合度，与高德或 OSM 数据比对）。
@@ -1035,6 +1040,33 @@
       var sts = line.stations || [];
       if (sts.length < 2) return [];
       var paths = [];   // 普通线分支结果；环线分支返回 ringSegPaths
+      // OSM 引擎：统一走游戏内 OSM 官方轨道几何（AMap path 无 key 时不再另写一套）；按站序定向并切成逐段 path
+      var _profQ = __MT && __MT.engineProfile ? __MT.engineProfile() : null;
+      if (_profQ && _profQ.engine === 'osm' && typeof __MT.queryOsmGameLinePath === 'function') {
+        try {
+          var _opq = await __MT.queryOsmGameLinePath(city, lineNo, { ring: !!line.isRing });
+          if (_opq && _opq.ok && _opq.path && _opq.path.length >= 3 && (!line.isRing || _opq.closed)) {
+            var _pgq = _opq.path.map(function (p) { return __MT.wgs84ToGcj02(p[0], p[1]); });
+            var _Lq = _pgq.length;
+            function _nearQ(pt) { var bi = 0, bd = Infinity; for (var j = 0; j < _Lq; j++) { var dx = (pt.latlng.lng - _pgq[j][0]) * 111320 * Math.cos(pt.latlng.lat * Math.PI / 180), dy = (pt.latlng.lat - _pgq[j][1]) * 110540, dd = dx * dx + dy * dy; if (dd < bd) { bd = dd; bi = j; } } return bi; }
+            var _prq = sts.map(_nearQ);
+            var _fwq = 0, _rvq = 0;
+            for (var _qi = 1; _qi < sts.length; _qi++) { _fwq += (_prq[_qi] - _prq[_qi - 1] + _Lq) % _Lq; _rvq += (_prq[_qi - 1] - _prq[_qi] + _Lq) % _Lq; }
+            if (_rvq < _fwq) { _pgq.reverse(); _prq = sts.map(_nearQ); }
+            if (line.isRing) {
+              for (var _ri = 0; _ri < sts.length; _ri++) {
+                var _a = _prq[_ri], _b = _prq[(_ri + 1) % sts.length];
+                var _sp = _a <= _b ? _pgq.slice(_a, _b + 1) : _pgq.slice(_a).concat(_pgq.slice(0, _b + 1));
+                paths.push(_sp.length >= 2 ? _sp : null);
+              }
+            } else {
+              var _fa = _prq[0], _fb = _prq[sts.length - 1];
+              paths.push(_fa <= _fb ? _pgq.slice(_fa, _fb + 1) : _pgq.slice(_fb, _fa + 1).reverse());
+            }
+            if (paths.length) return paths;
+          }
+        } catch (e) {}
+      }
       // ⚠️ 2026-08-23 环线方法重写（旧"多方向合并 fullPath"有方向歧义 → 段15/23/24 绕路；
       //    旧"两半圈"只取对向两站，高德对环线返回的半圈方向不可预测（宜山路→世纪大道返回南半圈，
       //    北半圈须用跨北段查询如 虹桥路→中潭路 才返回），导致北段（中山公园/金沙江路/上海火车站/宝山路）

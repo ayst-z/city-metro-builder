@@ -10,7 +10,7 @@
 (function () {
   'use strict';
   var OE = window.OfficialEdit = window.OfficialEdit || {};
-  OE.version = '1.1.8';
+  OE.version = '1.1.9';
 
   function MT() { return window.__metroToolkit; }
   function OD() { return window.__officialDraw; }
@@ -159,7 +159,9 @@
       }
     }
     if (!q || !q.ok || !(q.stations || []).length) return { ok: false, reason: 'query failed', warnings: warnings.concat((q && q.warnings) || []) };
-    if (cfg.dryRun) return { ok: true, dryRun: true, n: q.stations.length, nodes: (q.nodes || []).length, segStatus: q.segStatus || null, estimated: q.estimated, warnings: warnings.concat(q.warnings || []) };
+    var _mt = MT();
+    var isRing = !!q.isRing || (q.stations.length >= 3 && !!(_mt && typeof _mt.isRingLine === 'function' && _mt.isRingLine(city, no)));
+    if (cfg.dryRun) return { ok: true, dryRun: true, n: q.stations.length, nodes: (q.nodes || []).length, isRing: isRing, pathQuality: q.pathQuality || null, estimated: q.estimated, warnings: warnings.concat(q.warnings || []) };
     var created = await OD().createLine(name);
     var l = lineOf(created && created.lineId);
     if (!l) return { ok: false, reason: 'createLine failed', created: created };
@@ -193,12 +195,44 @@
     var _nodes = (_mt && typeof _mt.padSegmentNodes === 'function')
       ? _mt.padSegmentNodes(q.stations, q.nodes || [], { endPadM: cfg.endPadM != null ? cfg.endPadM : 100 })
       : (q.nodes || []);
-    await OD().drawNodes(l.id, _nodes, {});
-    try {
-      var dl = top.getDefaultRouteLegsForLine(l);
-      l.routeLegs = dl.map(function (x) { return { id: x.id, startIdx: x.startIdx, endIdx: x.endIdx, freqPeak: 1, freqOff: 1, freqLow: 1 }; });
-      top.persistRouteLegsOnLine(l);
-    } catch (e) {}
+    // 环线：N 站必须有 N 段锚点（含末站→首站闭合段）；普通线只留 N-1 段
+    if (isRing) {
+      for (var _ri = _nodes.length; _ri < q.stations.length; _ri++) {
+        var _ra = q.stations[_ri], _rb = q.stations[(_ri + 1) % q.stations.length];
+        _nodes.push([[( _ra.lng + _rb.lng) / 2, (_ra.lat + _rb.lat) / 2]]);
+      }
+      _nodes = _nodes.slice(0, q.stations.length);
+    } else if (_nodes.length > q.stations.length - 1) {
+      _nodes = _nodes.slice(0, q.stations.length - 1);
+    }
+    await OD().drawNodes(l.id, _nodes, { skipFinish: true, isRing: isRing });
+    // 统一收尾：环线必须走 top.completeRingLine（内部 confirmCreateLine 固化 isRing/闭合段）；普通线走 confirmCreateLine。
+    l = lineOf(l.id);
+    var ringCompleted = null, finalized = false;
+    if (isRing) {
+      if (l && !l.isRing && typeof top.completeRingLine === 'function') {
+        try { ringCompleted = !!top.completeRingLine(l); } catch (e) { ringCompleted = false; warnings.push('completeRingLine 异常: ' + String(e && e.message || e)); }
+      }
+      l = lineOf(l.id);
+      finalized = !!(l && l.isRing && G.editMode === 'select');
+      if (!finalized) warnings.push('环线确认未完成：isRing=' + !!(l && l.isRing) + ', editMode=' + G.editMode + '（检查额度/confirmCreateLine）');
+      if (ringCompleted === false) warnings.push('completeRingLine 返回 false（confirmCreateLine 未通过）');
+    } else {
+      try { if (G.editMode !== 'select' && typeof top.confirmCreateLine === 'function') top.confirmCreateLine(); } catch (e) { warnings.push('confirmCreateLine 异常: ' + String(e && e.message || e)); }
+      finalized = G.editMode === 'select';
+      if (!finalized) warnings.push('线路确认未完成：editMode=' + G.editMode + '（可能额度不足/编辑态异常）');
+    }
+    if (l && l.id) {
+      try {
+        if (typeof top.getDefaultRouteLegsForLine === 'function') {
+          var dl = top.getDefaultRouteLegsForLine(l);
+          if (dl && dl.length) {
+            l.routeLegs = dl.map(function (x) { return { id: x.id, startIdx: x.startIdx, endIdx: x.endIdx, freqPeak: 1, freqOff: 1, freqLow: 1 }; });
+            if (typeof top.persistRouteLegsOnLine === 'function') top.persistRouteLegsOnLine(l);
+          }
+        }
+      } catch (e) {}
+    }
     var transfers = OE.autoTransfers(l.id, cfg.transferTolM != null ? cfg.transferTolM : 350);
     var chk = null;
     try { chk = await OD().checkLine3x(l.id, { city: city }); } catch (e) { chk = { pass: false, problems: [String(e)] }; }
@@ -210,7 +244,8 @@
       color: l.color, trainCars: l.trainCars, props: props,
       legs: (l.routeLegs || []).map(function (x) { return { a: x.startIdx, b: x.endIdx }; }),
       transfers: transfers, pass: chk && chk.pass, problems: (chk && chk.problems || []).slice(0, 8),
-      estimated: q.estimated, warnings: warnings.concat(q.warnings || [])
+      isRing: !!isRing, ring: !!(l && l.isRing), ringComplete: ringCompleted, finalized: finalized, editMode: G.editMode,
+      pathQuality: q.pathQuality || null, estimated: q.estimated, warnings: warnings.concat(q.warnings || [])
     };
   };
 

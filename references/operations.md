@@ -892,3 +892,16 @@ const q = await MT.queryLine(city, no, { stationFrom, stationTo });
 3. 批量多线 = 逐条重复单条流程，每条一行紧凑结果 `{no,stops,pass}`；每条仍独立核对站名+换乘。
 4. 同线二次查询有 5 分钟缓存（`MT.clearQueryCache()` 可清）。
 5. 先 `checkLine3x` 定位问题再修，不整线盲目重绘。
+
+
+## 22. 环线绘制与换乘站台坐标归属审计（2026-12-16，v4.4.2 修复）
+
+- **问题现象**：北京 2 号线环线经 OE.buildLine 建出后 line.isRing 未设、18 站只有 N−1 段参与成环；`segmentAnchors` 只有站间中点、confirmCreateLine 未通过，图上出现折返/楔形折线。
+- **根因**：① OE.buildLine 未在 drawNodes 前标记 isRing；OD.drawNodes 只写 N−1 段且提前 finishEdit 调 confirmCreateLine；② queryRingLine 无可用 AMap path 时仅用 GCJ 中点样条，且未利用 OSM 引擎的游戏内 pmtiles 轨道几何；③ 缺少“站是否落在本线自己站台几何上”的审计。
+- **修复**：
+  - `MT.queryOsmGameLinePath(city,no)`：读 `metro-osm-official-transit-pmtiles-*` 的 `urban_rail_lines`，ref/lineKey 精确匹配，450m 端点容差缝合瓦片切片，overlapFrac 丢弃反向/重复副本，返回 WGS path/closed/partial。
+  - `MT.queryRingLine`：优先用该几何 WGS→GCJ 逐段 fitSegmentNodes+curvatureThin(默认 tolerance 30)；失败才中点样条，返回 pathQuality/estimated/osm 元信息。
+  - `OD.drawNodes(id, fitNodes, {isRing:true, skipFinish:true})`：环线写 N 段（含闭合段），跳过提前收尾。
+  - `OE.buildLine`：自动识别 isRing；环线走 `top.completeRingLine`，普通线走 `top.confirmCreateLine`，验收 isRing/editMode；返回 `isRing, ringComplete, finalized, editMode, pathQuality`；未 finalized 必须 warnings 告警。
+  - `MT.auditStationPlatforms({city,lineId,tolM=150})`：逐站算 devOwnPathM / devOwnSrhdataM；换乘站比对共享 transferGroupId 的伙伴线自有几何，`partnerDev+20m<devOwnPathM` 判 wrongPlatform；输出 flagged（offOwnPath/wrongPlatform）。无本线几何时标注 no_path，不伪造结论。
+- **验收**：离线 7/7 + test-branch-ring 6/6（新增 OD 环线 N 段、OSM 切片缝合、换乘站错台告警）。实机（北京经营档，OSM 引擎）：Line2 queryOsmGameLinePath ok closed chunks=20 used=10 partial=false path=100 pts；queryRingLine 18/18 段由 OSM 拟合 totalNodes=1670，estimated=false；auditStationPlatforms 对当前单线 18 站全部可读 devOwnPathM（单线无换乘组）。

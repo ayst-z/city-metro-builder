@@ -1,6 +1,6 @@
 # 使用指南
 
-> 一篇看完：快速上手 → 架构与不变量 → 排障。技能 v4.4.1 · 发行 beta1.3.1（已发布）。
+> 一篇看完：快速上手 → 架构与不变量 → 排障。技能 v4.4.2 · 发行 beta1.3.2（候选构建）。
 
 ## 快速开始
 
@@ -36,12 +36,12 @@ node <skill-root>/scripts/inject-toolbox.js --cdp <cdp-host>:<port>
 |---|---|---|---|
 | 1 | `query/mt-core.js` | `__metroToolkit` | 6.5.3 |
 | 2 | `query/mt-node.js` | 同上（几何） | 6.5.4 |
-| 3 | `query/mt-amap.js` | 同上（数据源） | 6.5.3 |
-| 4 | `draw/od.js` | `__officialDraw` | 2.60.3 |
+| 3 | `query/mt-amap.js` | 同上（数据源） | 6.5.6 |
+| 4 | `draw/od.js` | `__officialDraw` | 2.60.5 |
 | 5 | `manage/k.js` | `CityMetroKit` | 2.9 |
 | 6（可选） | `draw/plan-map.js` + 离线 `scripts/plan-map.py` | `PlanMap` | 1.1.1 |
 | 7（可选） | `ops/ops.js` | `MetroOps` | 1.3.5 |
-| 8（可选） | `manage/official-edit.js` | `OfficialEdit` | 1.1.8 |
+| 8（可选） | `manage/official-edit.js` | `OfficialEdit` | 1.1.9 |
 | 9（可选） | `manage/fare-lab.js` | `FareLab` | 1.0.1 |
 | 10（可选） | `ops/autopilot.js`（依赖 Ops/OE/K） | `MetroAutopilot` | 0.3.2 |
 | 11（可选） | `modes/mode-registry.js` | `CityTransportModes` | 0.1.0 |

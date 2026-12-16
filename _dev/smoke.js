@@ -116,7 +116,7 @@ const REQUIRED = {
   ],
 };
 
-const EXPECT_VERSION = { MT: '6.5.3', OD: '2.60.3', K: '2.9' };
+const EXPECT_VERSION = { MT: '6.5.3', OD: '2.60.5', K: '2.9' };
 
 function main() {
   const ctx = makeSandbox();
@@ -295,7 +295,7 @@ function main() {
 
   ['queryLineBySegments','queryConstructionLine','smoothLineNodes','padSegmentNodes','fitSegmentNodes'].forEach((k) => { if (typeof MT[k] !== 'function') failures.push(`MT.${k} 缺失`); });
 
-  if (OE.version !== '1.1.8') failures.push(`OE.version 异常: ${OE.version}`);
+  if (OE.version !== '1.1.9') failures.push(`OE.version 异常: ${OE.version}`);
   ['applyProps','auditConfigs','extendAtTerminal','redrawAsSingle','buildLine','startQuotaBuyLoop','stopQuotaBuyLoop','quotaBuyLoopStatus','branchStart','installNotifyLog','notifications','readToasts','observe','startMonitor','stopMonitor','quotes','economyPlan'].forEach((k) => { if (typeof OE[k] !== 'function') failures.push(`OfficialEdit.${k} 缺失`); });
 
   if (FL.version !== '1.0.1') failures.push(`FL.version 异常: ${FL.version}`);

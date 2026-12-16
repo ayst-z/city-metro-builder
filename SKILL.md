@@ -7,7 +7,7 @@ description: '在 Cities Designers（citiesdesigners.com 城市设计师·地铁
 
 > ⚡ **答复最高准则（2026-09-06，凌驾其它一切约定）**：**不要输出任何礼貌性用语**——不寒暄/不道歉/不写"好的·收到·没问题·请问·请·辛苦·祝·期待"等客套；**直接给出最有用的信息**：先结论（结果/判定/差异/数据）→ 最小必要解释 → 下一步动作。能用要点/表格一句话说完，不写三句。
 
-> **版本（2026-11-15 v4.4.1 / 开源 beta1.3.1 · 已发布）**：MT **6.5.3/6.5.4/6.5.3**（core/node/amap）· OD **2.60.3** · K **2.9** · Ops **1.3.5** · OE **1.1.8** · FareLab **1.0.1** · Modes **0.1.0** · PlanMap **1.1.1**（可选）· MetroAutopilot **0.3.2**（可选，全自动经营托管）。代码基线 = `scripts/funcs/`；函数表按源码实际导出键校准（MT 84 / OD 38 / K 62，见 §10）。v3 高效版已并入本技能（`references/operations.md` §23）；**默认高德 + AMap/OSM 双引擎特调**（`references/map-engines.md`）；全游戏功能矩阵见 `references/game-features.md`；多模式预留见 `scripts/funcs/modes/README.md`；浏览器扩展为废案，不再维护或注入。
+> **版本（2026-12-16 v4.4.2 / 开源 beta1.3.2 · 候选构建）**：MT **6.5.3/6.5.4/6.5.6**（core/node/amap）· OD **2.60.5** · K **2.9** · Ops **1.3.5** · OE **1.1.9** · FareLab **1.0.1** · Modes **0.1.0** · PlanMap **1.1.1**（可选）· MetroAutopilot **0.3.2**（可选，全自动经营托管）。代码基线 = `scripts/funcs/`；函数表按源码实际导出键校准（MT 84 / OD 38 / K 62，见 §10）。v3 高效版已并入本技能（`references/operations.md` §23）；**默认高德 + AMap/OSM 双引擎特调**（`references/map-engines.md`）；全游戏功能矩阵见 `references/game-features.md`；多模式预留见 `scripts/funcs/modes/README.md`；浏览器扩展为废案，不再维护或注入。
 > **2026-09-27 更新适配**：9-24/9-27 新增经营模式/高铁/航空/Voyager，指引与经济全局 API 速查见 `references/operations.md` §22（不影响 §1-§8 绘线主流程）。
 > **本版架构**：`§0 最高全局要求（先读）` → `§1-§8 功能板块`（每板块=功能定位/调用逻辑/使用规则/注意事项）→ `§9 不便分类的条件特例` → `§10 函数速查表`。
 > **旧文档备份**：`SKILL.pre_rearch.md` / `SKILL.bak_*.md`（历史实测细节全文保留，供回溯）。
@@ -79,13 +79,13 @@ description: '在 Cities Designers（citiesdesigners.com 城市设计师·地铁
 
 | 组件 | 注入对象 | 版本 | 文件 |
 |---|---|---|---|
-| 查询核心 | `window.__metroToolkit`(MT，拆分共享) | 6.5.3/6.5.4/6.5.3（core/node/amap 各自守卫） | `scripts/funcs/query/{mt-core,mt-node,mt-amap}.js` |
-| 官方绘制封装 | `window.__officialDraw`(OD) | 2.60.3 | `scripts/funcs/draw/od.js` |
+| 查询核心 | `window.__metroToolkit`(MT，拆分共享) | 6.5.3/6.5.4/6.5.6（core/node/amap 各自守卫） | `scripts/funcs/query/{mt-core,mt-node,mt-amap}.js` |
+| 官方绘制封装 | `window.__officialDraw`(OD) | 2.60.5 | `scripts/funcs/draw/od.js` |
 | 批量管理库 | `window.CityMetroKit`(K) | 2.9 | `scripts/funcs/manage/k.js` |
 | 规划图普通线 | `window.PlanMap` | 1.1.1（`version`） | `scripts/funcs/draw/plan-map.js`（可选，MT/OD/K 之后；离线配套 `scripts/plan-map.py`） |
 | 客流运营 | `window.MetroOps`(Ops) | 1.3.5 | `scripts/funcs/ops/ops.js`（可选，K 之后注入；含快车/小交路写入；经营模式票价默认官方五段） |
 | 全自动经营托管 | `window.MetroAutopilot` | 0.3.2 | `scripts/funcs/ops/autopilot.js`（可选，Ops/OE 之后；仅 management；有界循环+回滚+日志） |
-| 官方编辑（经营） | `window.OfficialEdit`(OE) | 1.1.8 | `scripts/funcs/manage/official-edit.js`（配色/编组确认、官方延长/支线、断线单线重绘、额度预算） |
+| 官方编辑（经营） | `window.OfficialEdit`(OE) | 1.1.9 | `scripts/funcs/manage/official-edit.js`（配色/编组确认、官方延长/支线、断线单线重绘、额度预算） |
 | 票价实验（经营） | `window.FareLab`(FL) | 1.0.1 | `scripts/funcs/manage/fare-lab.js`（调价/记录/候选方案/对比） |
 | 多模式注册表 | `window.CityTransportModes` | 0.1.0 | `scripts/funcs/modes/mode-registry.js`（metro/hsr/air 适配器契约） |
 | 高铁探测（预留） | `window.HsrProbe` | 0.1.0 | `scripts/funcs/modes/hsr-probe.js`（只读状态/官方入口索引） |
@@ -259,10 +259,12 @@ const r = await page.evaluate(() => window.__metroToolkit.queryLine('上海','5'
 - **注意事项**：主线+支线**分别** `checkLine3x`（含 branchRootId）；支线起点站自动换乘与主线共用。
 
 ### 4.4 环线特例（首尾闭合）
-- **首站任意**（建议关键站如宜山路）。≥2 站才能放节点（放第2站后放第1段节点）；末站放完放闭合段节点（站N→站1）。
-- **调用逻辑**：绘制完所有站+节点 → `top.completeRingLine(line)`（设 isRing=true）→ `OD.finishEdit` 退出。
-- **使用规则**：环线数据需完整站名列表 + 逐站 `MT.resolveCoord` + 逐段查节点（高德对环线只回部分站）。
-- **注意事项**：环线闭合后必 `checkLine3x`（含 isRing+闭合段节点）。数据走 srhdata 完整站名 + 逐段 transferSearch（queryLine 对环线只回半圈）。
+- **v4.4.2 环线终修**：OSM 路径按 ref/lineKey 精确匹配（防 '2号线' 命中 '12号线'），仅在完整闭合全圈时使用；按站序定向反转、站点投影贴到本线路径；逐段 `MT.fitSegmentNodes`+`curvatureThin(tolerance 12,maxSpacing 1000,minGap 80)`，无闭合全圈回退中点样条并标 estimated。`OD.queryLinePaths` 在 OSM 引擎统一返回定向 GCJ 逐段路径，`K.resolveLineCoord/calibrateStationToLine`、`OD.rebuildNodesFromAmap` 直接复用；实机北京 2 号线校准后 18 段仅 63 个锚点、isRing=true、checkLine3x pass。
+- **首站任意**（建议关键站如宜山路）。≥2 站才能放节点（放第2站后放第1段节点）；末站放完放闭合段节点（站N→站1）。N 站 = N 段锚点，最后一段锚点索引 N−1。
+- **调用逻辑**（v4.4.2 修复）：逐站放置 → `OD.drawNodes(id, fitNodes, {isRing:true, skipFinish:true})`（保留闭合段，不得先 confirm）→ `top.completeRingLine(line)`（内部 confirmCreateLine 并固化 `isRing=true`、合并闭合锚点）→ 验收 `line.isRing===true && G.editMode==='select'`。`OE.buildLine({city,no})` 自动按 `q.isRing/isRingLine` 走此路径；返回 `isRing/ringComplete/finalized/editMode`，任一不满足即 `finalized:false` + warnings，不能把 checkLine3x pass 当建成。
+- **走向几何（OSM 引擎）**：优先 `MT.queryOsmGameLinePath(city,no)` 读游戏内 `metro-osm-official-transit-pmtiles-*` 的 `urban_rail_lines` 几何（WGS-84），按 ref/lineKey 匹配并把按瓦片切碎的线段缝合成完整环（可含双向副本，按轨迹重合度去重）。拼好后 WGS→GCJ 与 srhdata 站坐标同帧，逐段 `fitSegmentNodes`+`curvatureThin`；无几何或仅部分覆盖时才用站间中点样条并在 warnings/estimated/pathQuality 如实标注。`MT.queryRingLine` 返回 `isRing:true, pathQuality:'osm'|'midpoint', estimated, osm:{chunks,used,partial,closed,fitSegs}`。
+- **站台坐标归属（尤其换乘站，强制）**：注入后调用 `await MT.auditStationPlatforms({city,lineId,tolM})`。对每站算 `devOwnPathM`（到本线自己的 OSM 轨道几何距离）并与本线 srhdata 坐标比 `devOwnSrhdataM`；换乘站（有 `transferGroupId`）再算 `nearestOtherLine`（共享该组的伙伴线自有几何距离）。判定：`devOwnPathM>tolM` → off_own_path；若 `partnerDev+20m < devOwnPathM` → `wrongPlatform:true`（站落在伙伴线站台而非本线）必须改正本线站坐标后才可 `applyTransfer`。禁止用伙伴线坐标/通用 POI 充当本线站台；各线坐标独立对象（K.separateTransferStations/跨组克隆）。默认 tolM=150m（跨源 AMap 站坐标 vs OSM 轨道几何差异），内检可传 50–60m。无本线几何时仅回退 srhdata 自线坐标比对并标 `no_path` 未验证。
+- **注意事项**：环线闭合后必 `checkLine3x`（含 isRing+闭合段节点）+ `line.isRing===true` + 段锚点数=N；数据走 srhdata 完整站名 + `queryRingLine`/`queryLine`（queryLine 对环线只回半圈时用 queryRingLine）。旧 `completeRingLine` 发生在 confirm 之前才有效，confirm 失败后应重试整套收尾并在经营档检查额度。
 
 ---
 
