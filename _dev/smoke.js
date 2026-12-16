@@ -116,7 +116,7 @@ const REQUIRED = {
   ],
 };
 
-const EXPECT_VERSION = { MT: '6.5.3', OD: '2.60.5', K: '2.9.2' };
+const EXPECT_VERSION = { MT: '6.5.3', OD: '2.60.5', K: '2.9.3' };
 
 function main() {
   const ctx = makeSandbox();

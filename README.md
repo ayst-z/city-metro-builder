@@ -1,12 +1,12 @@
 # city-metro-builder · 地铁绘制与全自动经营托管技能
 
-`beta1.3.4`（2026-12-16 候选构建，本地门禁通过；页面自检工具沿用 beta2 命名）
+`beta1.3.5`（2026-12-16 候选构建，本地门禁通过；页面自检工具沿用 beta2 命名）
 
 在 [Cities Designers](https://www.citiesdesigners.com)（城市设计师·地铁模拟）里，用**游戏官方接口**绘制地铁线路、按规划图复刻线网、并全自动托管经营。本仓库是一个 Agent Skill：加载即用的指南（`SKILL.md`）+ 可注入工具箱（`scripts/funcs/`）+ 离线图像管线（`scripts/plan-map.py`）+ 回归测试（`_dev/`）；所有线路数据可查询、可检查、可回滚。
 
 ## 下载
 
-`city-metro-builder-beta1.3.4-clean.zip` 随 beta1.3.4 Release 发布（以 release/release.json 为准）；
+`city-metro-builder-beta1.3.5-clean.zip` 随 beta1.3.5 Release 发布（以 release/release.json 为准）；
 
 ## 界面预览
 
@@ -127,6 +127,12 @@ docs/                       本文档集 / 截图 / 第三方声明
 ```
 
 ## 更新日志
+
+### beta1.3.5（2026-12-16，候选构建）
+
+- **OSM 空路径自动重试**：`K.resolveLineCoord` 在 `OD.queryLinePaths` 返回空时自动 `MT.clearQueryCache()` 并重试一次（修实机 11 号线首次校准误报 `no full-line path`）；K 2.9.3。
+- **SKILL.md 高效执行卡**：顶部新增加载策略（默认 `--pack core`）、最短绘制链路、七条硬坑与固定排查顺序；长尾细节继续下钻 references。
+- **实机验证**：北京 11 号线 4 站吸附本线 OSM 几何、锚点 5/3/2 共 10 个曲线节点（替代原 3 直线中点）、`checkLine3x pass`、WGS stale=0。
 
 ### beta1.3.4（2026-12-16，候选构建）
 

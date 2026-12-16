@@ -24,10 +24,10 @@
  */
 
 (function () {
-  if (window.CityMetroKit && window.CityMetroKit.__version === '2.9.2') return; // 版本守卫：已有同版本则跳过，旧版/无版本可覆盖注入
+  if (window.CityMetroKit && window.CityMetroKit.__version === '2.9.3') return; // 版本守卫：已有同版本则跳过，旧版/无版本可覆盖注入
 
   window.CityMetroKit = {
-    __version: '2.9.2',
+    __version: '2.9.3',
     _transferTolM: 150,   // 严格检查换乘站：同名站坐标差≤150m 才算真换乘（2026-08-16）
     // ========================================================================
     // 0. 全局选项管理（用户可选的配置项，2026-08 新增）
@@ -770,6 +770,8 @@
       const OD = window.__officialDraw;
       if (OD && typeof OD.queryLinePaths === 'function') {
         paths = await OD.queryLinePaths(city, l, no).catch(() => []);
+        // OSM 瓦片加载/缓存可能瞬时给出空路径（实机 11 号线首次校准报 no full-line path，清缓存重试即成功）
+        if (!paths.length && typeof MT.clearQueryCache === 'function') { try { MT.clearQueryCache(); } catch (e) {} paths = await OD.queryLinePaths(city, l, no).catch(() => []); }
       } else {
         const first = sts[0], last = sts[sts.length - 1];
         const q = await MT.queryTransferStops(city, [first.latlng.lng, first.latlng.lat], [last.latlng.lng, last.latlng.lat], no + '号线');
